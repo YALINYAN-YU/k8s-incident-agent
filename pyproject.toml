@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "LLM pipeline that turns Kubernetes logs and events into structured incident reports (demo, synthetic data)."
 requires-python = ">=3.11"
 dependencies = [
+    "anthropic>=1.0",
     "pydantic>=2.5",
     "pyyaml>=6",
 ]

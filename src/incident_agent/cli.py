@@ -3,12 +3,21 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from incident_agent.config import load_settings
+from incident_agent.config import load_pricing, load_settings
 from incident_agent.datagen.synthetic import SyntheticDataSource
 from incident_agent.eval.window_eval import evaluate_windows
+from incident_agent.extract.fake import FakeLLMClient
+from incident_agent.extract.llm_client import (
+    AnthropicClient,
+    CostMeter,
+    ExtractionService,
+    load_api_key,
+)
+from incident_agent.extract.runner import run_extraction
 from incident_agent.ingest.jsonl import JsonlDataSource, write_dataset
 from incident_agent.ingest.load import load_records
 from incident_agent.ingest.windowing import build_windows
+from incident_agent.schemas import Window
 
 
 def _cmd_gen(args: argparse.Namespace) -> int:
@@ -45,6 +54,47 @@ def _cmd_windows(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_extract(args: argparse.Namespace) -> int:
+    cfg = load_settings(args.config).extract
+    model = args.model or cfg.model
+    workers = args.workers or cfg.workers
+    if not args.windows.exists():
+        print(f"{args.windows} not found; run `incident-agent windows` first")
+        return 2
+    windows = [Window.model_validate_json(x) for x in args.windows.read_text().splitlines() if x]
+    if args.limit is not None:
+        windows = windows[: args.limit]
+    if args.fake:
+        client, model = FakeLLMClient(), "fake"
+    else:
+        key = load_api_key()
+        if not key:
+            print("ANTHROPIC_API_KEY not found in the environment or .env (use --fake to dry-run)")
+            return 2
+        client = AnthropicClient(
+            key, max_tokens=cfg.max_tokens, effort=cfg.effort, max_retries=cfg.api_max_retries
+        )
+    meter = CostMeter(load_pricing())
+    svc = ExtractionService(
+        client, model=model, meter=meter, validation_retries=cfg.validation_retries,
+        cache_dir=None if args.no_cache else cfg.cache_dir,
+    )
+    print(f"extracting {len(windows)} windows with model={model} workers={workers}")
+    results = run_extraction(svc, windows, workers=workers, chunk_lines=cfg.chunk_lines)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("w") as f:
+        for r in results:
+            f.write(r.extraction.model_dump_json() + "\n")
+    for r in results:
+        e = r.extraction
+        print(f"  {e.window_id}: {len(e.lines)} lines, {e.n_chunks} chunks, "
+              f"${r.cost:.5f}" + (f"  ERROR {e.error}" if e.error else ""))
+    n_lines = sum(len(r.extraction.lines) for r in results)
+    print(f"wrote {n_lines} extracted lines to {args.out}")
+    print(meter.summary())
+    return 1 if any(r.extraction.error for r in results) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="incident-agent")
     parser.add_argument("--config", type=Path, default=None, help="settings YAML")
@@ -61,6 +111,16 @@ def main(argv: list[str] | None = None) -> int:
     win.add_argument("--data", type=Path, default=Path("data/synthetic"))
     win.add_argument("--out", type=Path, default=Path("out/windows.jsonl"))
     win.set_defaults(func=_cmd_windows)
+
+    ext = sub.add_parser("extract", help="LLM-extract structured fields from window log lines")
+    ext.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"))
+    ext.add_argument("--out", type=Path, default=Path("out/extracted.jsonl"))
+    ext.add_argument("--limit", type=int, help="only the first N windows")
+    ext.add_argument("--workers", type=int, help="override extract.workers")
+    ext.add_argument("--model", help="override extract.model")
+    ext.add_argument("--no-cache", action="store_true", help="disable the on-disk cache")
+    ext.add_argument("--fake", action="store_true", help="offline fake LLM (no key, no cost)")
+    ext.set_defaults(func=_cmd_extract)
 
     args = parser.parse_args(argv)
     return args.func(args)

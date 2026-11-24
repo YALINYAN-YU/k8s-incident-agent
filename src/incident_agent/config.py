@@ -36,9 +36,26 @@ class WindowConfig(BaseModel):
     min_seeds_weak: int = Field(3, ge=1)  # anchors needed when linked by namespace alone
 
 
+class ExtractConfig(BaseModel):
+    model: str = "claude-haiku-5-5"
+    effort: str = "low"
+    max_tokens: int = Field(8000, ge=256)
+    chunk_lines: int = Field(40, ge=1)
+    workers: int = Field(4, ge=1)
+    validation_retries: int = Field(2, ge=0)
+    api_max_retries: int = Field(4, ge=0)
+    cache_dir: Path = Path(".cache/extract")
+
+
 class Settings(BaseModel):
     datagen: GenConfig = Field(default_factory=GenConfig)
     windowing: WindowConfig = Field(default_factory=WindowConfig)
+    extract: ExtractConfig = Field(default_factory=ExtractConfig)
+
+
+def load_pricing(path: Path | str = "config/pricing.yaml") -> dict[str, dict[str, float]]:
+    p = Path(path)
+    return yaml.safe_load(p.read_text()) if p.exists() else {}
 
 
 def load_settings(path: Path | str | None = None) -> Settings:

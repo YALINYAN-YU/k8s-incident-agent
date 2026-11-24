@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 LogSource = Literal["autoscaler", "job_template", "temporal", "status_sync"]
 Level = Literal["DEBUG", "INFO", "WARN", "ERROR"]
@@ -104,3 +104,39 @@ class Window(BaseModel):
     n_seeds: int  # WARN/ERROR records that anchor the window
     keys: dict[str, list[str]]  # union of resource ids seen, by kind
     records: list[Record]
+
+
+class ExtractedLine(BaseModel):
+    """What the LLM (or the event adapter) extracts from one log line / K8s event."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    line_id: str
+    timestamp: str | None  # ISO 8601 in UTC, e.g. 2025-03-01T08:54:44Z; null if absent
+    level: Level | None
+    event_type: str  # short snake_case label for what happened (mapped to a taxonomy later)
+    failure_reason: str | None  # short snake_case cause if the line reports a failure
+    namespace: str | None
+    pod: str | None
+    autoscaler_id: str | None
+    workflow_id: str | None
+
+    @field_validator("timestamp")
+    @classmethod
+    def _iso(cls, v: str | None) -> str | None:
+        if v is not None:
+            datetime.fromisoformat(v.replace("Z", "+00:00"))  # raises ValueError if malformed
+        return v
+
+
+class ChunkExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lines: list[ExtractedLine]
+
+
+class WindowExtraction(BaseModel):
+    window_id: str
+    lines: list[ExtractedLine]
+    n_chunks: int = 0
+    error: str | None = None  # set when a chunk failed after all retries

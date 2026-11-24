@@ -19,3 +19,13 @@ windowing:
   context_pad_seconds: 60    # compatible INFO/keyless records pulled in around a window
   min_seeds: 2               # WARN/ERROR anchors needed when corroborated (shared id or K8s event)
   min_seeds_weak: 3          # anchors needed when linked only by namespace
+
+extract:
+  model: claude-haiku-5-5    # Haiku-class; override with --model
+  effort: low                # output_config.effort; extraction is simple
+  max_tokens: 8000
+  chunk_lines: 40            # log lines per LLM call (K8s events are structured, not LLM-parsed)
+  workers: 4
+  validation_retries: 2      # re-ask with the validation error fed back
+  api_max_retries: 4         # SDK retries on 429/5xx/529 (honors retry-after, backoff + jitter)
+  cache_dir: .cache/extract
