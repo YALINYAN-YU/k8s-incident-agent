@@ -6,7 +6,8 @@ reports (root cause, impact, evidence, next steps), with evaluation against grou
 > **All sample data in this repo is synthetic.** It is produced by `incident_agent.datagen`
 > from a seeded generator. No real company logs or cluster data are used.
 
-**Status:** milestone 2 of 8 (data source interface, synthetic generator, ingestion and windowing).
+**Status:** milestone 4 of 8 (data source interface, synthetic generator, ingestion and windowing, LLM extraction, taxonomy mapping and extraction eval). RCA agent, baseline comparison, Grafana dashboards and concurrency benchmark are not built yet.
+
 The extraction, RCA, evaluation and Grafana stages are not built yet.
 
 ## Quick start

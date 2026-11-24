@@ -1,0 +1,79 @@
+# Incident taxonomy: canonical event types and failure reasons, plus failure categories.
+#
+# The extractor emits free-form snake_case labels. Rules below normalise them: each rule is a
+# list of regexes matched (case-insensitive) against the label text, lower-cased with camelCase
+# split and punctuation turned into spaces (e.g. "OOMKilled" -> "oom killed"). First matching
+# rule wins, so order specific before generic. Anything unmatched becomes the default.
+#
+# `requires_reason: true` means the rule only applies when the extractor reported a failure
+# reason: a line that merely mentions "sync mismatch" without reporting a failure is noise.
+# Event-type rules see "<event_type> | <failure_reason>"; reason rules see the reason only.
+
+default_event_type: noise
+
+event_types:
+  - {id: oom_killed, match: ["\\boom\\b|o o m|out of memory|memory limit"]}
+  - {id: scheduling_failed, match: ["failed scheduling|scheduling failed"]}
+  - {id: mount_failed, match: ["mount|volume|\\bpvc\\b|attach"]}
+  - {id: image_pull_failed, match: ["image pull.*fail|pull.*(error|backoff)"], requires_reason: true}
+  - {id: image_pull_slow, match: ["image pull.*(slow|delay|retry|unavailable)|registry|slow pull"]}
+  - {id: image_pulled, match: ["image pulled|pull(ed)? (succeeded|completed|ok)|\\bpulled\\b"]}
+  - {id: autoscaler_scaleup_failed, match: ["scale ?up.*(fail|unable|block|quota|max)|provision.*fail|capacity.*(fail|unavailable|exceeded|blocked)|node group|node pool"]}
+  - {id: autoscaler_scaleup_delayed, match: ["scale ?up.*(delay|defer|skip)|delay.*scal|skipping scale|scal.*decision.*skip"]}
+  - {id: autoscaler_upgrade_stalled, match: ["upgrade.*(stall|stuck|timeout|timed out|slow|wait)"]}
+  - {id: sync_stuck, match: ["sync.*(stuck|stall|no progress|pending|not started)|status.*(stuck|stall|no progress)|\\bprovisioning\\b"], requires_reason: true}
+  - {id: sync_mismatch, match: ["sync|status mismatch|reconcil|drift|mismatch"], requires_reason: true}
+  - {id: sync_ok, match: ["sync.*(ok|healthy|converged|success|in sync)|status.*(ok|healthy|in sync)"]}
+  - {id: config_invalid, match: ["invalid|schema|validation|misconfig|bad config|config.*(reject|apply.*fail|fail)"], requires_reason: true}
+  - {id: benign_recovered, match: ["recover|succeeded after|completed after"]}
+  - {id: benign_retry, match: ["retry|retrying"], reason_match: ["transient|temporary|flak"]}
+  - {id: workflow_activity_timeout, match: ["timeout|timed out|heartbeat"], requires_reason: true}
+  - {id: workflow_activity_failed, match: ["activity.*fail|task failed|pod (exited|terminated)|activity failure|non zero"], requires_reason: true}
+  - {id: workflow_failed, match: ["workflow.*fail|update.*fail|retries exhausted"], requires_reason: true}
+  - {id: workflow_retry, match: ["retry|retrying|waiting for"], requires_reason: true}
+  - {id: pod_pending, match: ["pending|not scheduled|unschedulable|waiting for (pod|schedul)"], requires_reason: true}
+  - {id: pod_backoff, match: ["back ?off"], requires_reason: true}
+  - {id: probe_failed, match: ["probe|unhealthy"], requires_reason: true}
+  - {id: pod_started, match: ["pod started|container started|\\bstarted\\b"]}
+
+# K8s Events are structured, not LLM-parsed; the adapter emits "k8s_<snake_case reason>".
+k8s_reasons:
+  oom_killed: oom_killed
+  back_off: pod_backoff
+  failed_scheduling: scheduling_failed
+  failed_mount: mount_failed
+  unhealthy: probe_failed
+  started: pod_started
+  pulled: image_pulled
+  failed: image_pull_failed
+  scheduled: noise
+
+# Failure reasons: canonical id, its category, and rules (first match wins).
+failure_reasons:
+  - {id: memory_limit_exceeded, category: resource_exhaustion, match: ["memory|\\boom\\b|o o m"]}
+  - {id: waiting_for_capacity, category: capacity_exhaustion, match: ["waiting.*(capacity|nodes)|nodes not ready"]}
+  - {id: insufficient_capacity, category: capacity_exhaustion, match: ["insufficient|capacity|quota|max size|max nodes|node pool"]}
+  - {id: resource_pending, category: capacity_exhaustion, match: ["resource pending|provisioning|no progress"]}
+  - {id: pod_unschedulable, category: capacity_exhaustion, match: ["unschedul|not scheduled|pending"]}
+  - {id: volume_attach_failed, category: storage_failure, match: ["volume|mount|attach|\\bpvc\\b"]}
+  - {id: activity_start_to_close_timeout, category: timeout, match: ["start to close"]}
+  - {id: upgrade_step_timeout, category: timeout, match: ["upgrade"]}
+  - {id: activity_timeout, category: timeout, match: ["timeout|timed out|heartbeat"]}
+  - {id: job_not_started, category: timeout, match: ["not started|never started|job not"]}
+  - {id: version_drift, category: state_drift, match: ["version"]}
+  - {id: config_revision_mismatch, category: state_drift, match: ["config.*(revision|mismatch|converge|drift)|revision|not converged"]}
+  - {id: invalid_configuration, category: config_error, match: ["invalid|schema|violation|validation|misconfig"]}
+  - {id: liveness_probe_failed, category: workload_failure, match: ["liveness"]}
+  - {id: readiness_probe_failed, category: workload_failure, match: ["readiness probe"]}
+  - {id: pod_not_ready, category: transient, match: ["not ready|readiness"]}
+  - {id: pod_crash_loop, category: workload_failure, match: ["crash ?loop"]}
+  - {id: container_restart_backoff, category: workload_failure, match: ["back ?off|restart"]}
+  - {id: update_workflow_failed, category: workload_failure, match: ["update.*workflow|retries exhausted|update.*fail"]}
+  - {id: pod_terminated, category: workload_failure, match: ["pod (exited|terminated)|exit|terminated|activity failure|non zero"]}
+  - {id: job_pod_unhealthy, category: workload_failure, match: ["unhealthy|dependent"]}
+  - {id: registry_unavailable, category: dependency_unavailable, match: ["registry|image pull"]}
+  - {id: transient_error, category: transient, match: ["transient|temporary|retry|flak"]}
+
+# Any non-null extracted reason that matches no rule becomes this reason and category.
+unmapped_reason: unmapped
+unmapped_category: other

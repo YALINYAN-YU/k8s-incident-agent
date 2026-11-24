@@ -5,6 +5,7 @@ from pathlib import Path
 
 from incident_agent.config import load_pricing, load_settings
 from incident_agent.datagen.synthetic import SyntheticDataSource
+from incident_agent.eval.extraction_eval import evaluate_extraction
 from incident_agent.eval.window_eval import evaluate_windows
 from incident_agent.extract.fake import FakeLLMClient
 from incident_agent.extract.llm_client import (
@@ -17,7 +18,8 @@ from incident_agent.extract.runner import run_extraction
 from incident_agent.ingest.jsonl import JsonlDataSource, write_dataset
 from incident_agent.ingest.load import load_records
 from incident_agent.ingest.windowing import build_windows
-from incident_agent.schemas import Window
+from incident_agent.mapping.taxonomy import load_taxonomy
+from incident_agent.schemas import Window, WindowExtraction
 
 
 def _cmd_gen(args: argparse.Namespace) -> int:
@@ -95,6 +97,28 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     return 1 if any(r.extraction.error for r in results) else 0
 
 
+def _cmd_eval_extract(args: argparse.Namespace) -> int:
+    source = JsonlDataSource(args.data)
+    truth = source.ground_truth()
+    if truth is None or not truth.labels:
+        print(f"no labels.jsonl in {args.data}")
+        return 2
+    exts = [WindowExtraction.model_validate_json(x) for x in args.extracted.read_text().splitlines()
+            if x]
+    lines = [x for e in exts for x in e.lines]
+    raw = {x.line_id: x.raw for x in source.logs()}
+    ev = evaluate_extraction(lines, truth.labels, raw, load_taxonomy(args.taxonomy))
+    print(ev.summary())
+    if ev.unmapped_event_types:
+        print("unmapped event types:", dict(list(ev.unmapped_event_types.items())[:15]))
+    if ev.unmapped_failure_reasons:
+        print("unmapped failure reasons:", dict(list(ev.unmapped_failure_reasons.items())[:15]))
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(ev.model_dump_json(indent=1))
+    print(f"wrote {args.out} ({len(ev.mismatches)} mismatches)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="incident-agent")
     parser.add_argument("--config", type=Path, default=None, help="settings YAML")
@@ -121,6 +145,13 @@ def main(argv: list[str] | None = None) -> int:
     ext.add_argument("--no-cache", action="store_true", help="disable the on-disk cache")
     ext.add_argument("--fake", action="store_true", help="offline fake LLM (no key, no cost)")
     ext.set_defaults(func=_cmd_extract)
+
+    ev = sub.add_parser("eval-extract", help="score extraction output against labels.jsonl")
+    ev.add_argument("--data", type=Path, default=Path("data/synthetic"))
+    ev.add_argument("--extracted", type=Path, default=Path("out/extracted.jsonl"))
+    ev.add_argument("--taxonomy", type=Path, default=None)
+    ev.add_argument("--out", type=Path, default=Path("out/extraction_eval.json"))
+    ev.set_defaults(func=_cmd_eval_extract)
 
     args = parser.parse_args(argv)
     return args.func(args)

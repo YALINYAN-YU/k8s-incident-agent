@@ -3,6 +3,8 @@ already structured and are converted directly (see `event_to_extracted`)."""
 
 from __future__ import annotations
 
+import re
+
 from incident_agent.schemas import ExtractedLine, Record, Window
 
 
@@ -13,7 +15,7 @@ def log_chunks(window: Window, chunk_lines: int) -> list[list[Record]]:
 
 def event_to_extracted(r: Record) -> ExtractedLine:
     reason = r.text.split(":", 1)[0].strip()
-    snake = "".join("_" + c.lower() if c.isupper() else c for c in reason).lstrip("_")
+    snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", reason).lower()
     warn = r.level == "WARN"
     return ExtractedLine(
         line_id=r.rec_id,
