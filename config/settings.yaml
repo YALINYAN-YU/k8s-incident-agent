@@ -1,0 +1,14 @@
+# Scale knobs live here; every value can be overridden on the CLI.
+datagen:
+  num_incidents: 20          # total incidents (fault + noise-only)
+  num_fault_types: 5         # how many fault types from the catalog to use (max 5 for now)
+  noise_incident_fraction: 0.2   # share of incidents that are benign/self-resolving
+  seed: 42
+  start: "2025-03-01T08:00:00Z"
+  min_gap_minutes: 30        # quiet time between incidents (keeps windows separable)
+  max_gap_minutes: 75
+  background_logs_per_min: 0.4   # per log source, unrelated healthy/noisy lines
+  background_events_per_min: 0.2 # unrelated Normal k8s events
+  red_herring_fraction: 0.2  # share of background lines that look scary but are benign
+  missing_field_rate: 0.15   # chance a resource id / level is omitted from a line
+  alt_timestamp_rate: 0.25   # chance a line uses its source's secondary timestamp format
