@@ -12,3 +12,10 @@ datagen:
   red_herring_fraction: 0.2  # share of background lines that look scary but are benign
   missing_field_rate: 0.15   # chance a resource id / level is omitted from a line
   alt_timestamp_rate: 0.25   # chance a line uses its source's secondary timestamp format
+
+windowing:
+  gap_close_seconds: 60      # seeds sharing only a namespace join if this close in time
+  gap_strong_seconds: 150    # seeds sharing a pod / autoscaler / workflow id join if this close
+  context_pad_seconds: 60    # compatible INFO/keyless records pulled in around a window
+  min_seeds: 2               # WARN/ERROR anchors needed when corroborated (shared id or K8s event)
+  min_seeds_weak: 3          # anchors needed when linked only by namespace

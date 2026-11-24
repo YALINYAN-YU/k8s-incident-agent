@@ -77,3 +77,30 @@ class IncidentTruth(BaseModel):
 class GroundTruth(BaseModel):
     incidents: list[IncidentTruth]
     labels: list[LineLabel]
+
+
+class Record(BaseModel):
+    """A log line or K8s event after cheap parsing: the unit that windowing groups.
+
+    Event level is WARN for Warning events and INFO for Normal ones. `level` is None when
+    the line omits it.
+    """
+
+    rec_id: str  # line_id or event_id
+    kind: Literal["log", "event"]
+    timestamp: datetime
+    source: str  # a LogSource, or "k8s"
+    level: Level | None
+    resources: ResourceIds
+    text: str  # raw log line, or "Reason: message" for events
+
+
+class Window(BaseModel):
+    """Records believed to belong to one incident (or incident-like episode)."""
+
+    window_id: str
+    start: datetime
+    end: datetime
+    n_seeds: int  # WARN/ERROR records that anchor the window
+    keys: dict[str, list[str]]  # union of resource ids seen, by kind
+    records: list[Record]

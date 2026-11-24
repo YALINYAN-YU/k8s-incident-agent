@@ -220,7 +220,7 @@ TRANSIENT_RETRY = FaultSpec(
             "Activity RunJobPod failed transiently (attempt 1), retrying",
             "ActivityTaskFailed activity=RunJobPod error='connection reset' attempt=1",
             "workflow task retry: transient failure, retrying in 5s",
-        ), level="WARN", offset=(0, 5)),
+        ), level="WARN", offset=(0, 5), repeat=(2, 3), interval=(8, 20)),
         Step("temporal", "benign", "benign_recovered", None, (
             "Activity RunJobPod completed after retry",
             "ActivityTaskCompleted activity=RunJobPod attempt=2",

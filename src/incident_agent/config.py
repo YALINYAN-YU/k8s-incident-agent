@@ -26,8 +26,19 @@ class GenConfig(BaseModel):
     alt_timestamp_rate: float = Field(0.25, ge=0, le=1)
 
 
+class WindowConfig(BaseModel):
+    gap_close_seconds: float = Field(60, gt=0)  # max gap between seeds that share only a namespace
+    # max gap between seeds sharing a pod / autoscaler / workflow id
+    gap_strong_seconds: float = Field(150, gt=0)
+    # pull compatible non-seed records this far outside a window's seeds
+    context_pad_seconds: float = Field(60, ge=0)
+    min_seeds: int = Field(2, ge=1)  # WARN/ERROR anchors needed when corroborated by id/event
+    min_seeds_weak: int = Field(3, ge=1)  # anchors needed when linked by namespace alone
+
+
 class Settings(BaseModel):
     datagen: GenConfig = Field(default_factory=GenConfig)
+    windowing: WindowConfig = Field(default_factory=WindowConfig)
 
 
 def load_settings(path: Path | str | None = None) -> Settings:

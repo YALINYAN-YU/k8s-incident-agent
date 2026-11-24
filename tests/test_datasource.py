@@ -2,7 +2,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from incident_agent.config import GenConfig, load_settings
+from incident_agent.config import GenConfig, WindowConfig, load_settings
 from incident_agent.datagen.synthetic import SyntheticDataSource
 from incident_agent.ingest.jsonl import JsonlDataSource, write_dataset
 from incident_agent.ingest.source import DataSource
@@ -51,4 +51,6 @@ def test_jsonl_source_requires_logs(tmp_path):
 
 
 def test_settings_file_matches_defaults():
-    assert load_settings("config/settings.yaml").datagen == GenConfig()
+    settings = load_settings("config/settings.yaml")
+    assert settings.datagen == GenConfig()
+    assert settings.windowing == WindowConfig()
