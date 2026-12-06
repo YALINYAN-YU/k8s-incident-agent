@@ -1,8 +1,14 @@
 """Per-field precision / recall / F1 of extraction output against labels.jsonl.
 
 Only log lines are scored (labels exist only for log lines; K8s events are structured and
-converted deterministically). Only lines that were actually extracted are scored; `n_missing`
-counts labelled lines that were never extracted (e.g. outside every window).
+converted deterministically).
+
+Scope: with `in_scope` (the ids of records inside windows), only those lines are scored. Lines
+outside every window were never sent to the LLM by design: they are only counted
+(`n_out_of_scope`). An in-scope line with no extraction (e.g. a failed chunk) is a miss: FN for
+every non-null truth field and wrong for accuracy. Without `in_scope`, only extracted lines are
+scored. `n_missing` counts the labelled lines that should have been extracted but were not
+(without `in_scope`, every unextracted labelled line).
 
 Slot-filling scoring with None meaning "absent":
   TP  predicted value is non-null and equals the truth
@@ -75,6 +81,8 @@ class ExtractionEval(BaseModel):
     unmapped_event_types: dict[str, int]
     unmapped_failure_reasons: dict[str, int]
     mismatches: list[Mismatch]
+    n_out_of_scope: int = 0  # labelled log lines outside every window (not scored)
+    n_out_of_scope_incident: int = 0
 
     def summary(self) -> str:
         rows = [f"{'field':<17}{'P':>7}{'R':>7}{'F1':>7}{'acc':>7}{'n':>6}"]
@@ -89,6 +97,11 @@ class ExtractionEval(BaseModel):
             f"unmapped event types: {self.n_unmapped_event_type}, "
             f"unmapped failure reasons: {self.n_unmapped_failure_reason}"
         )
+        if self.n_out_of_scope:
+            rows.append(
+                f"{self.n_out_of_scope} labelled lines outside windows, excluded "
+                f"({self.n_out_of_scope_incident} of them incident lines)"
+            )
         return "\n".join(rows)
 
 
@@ -138,8 +151,13 @@ def evaluate_extraction(
     labels: list[LineLabel],
     raw_by_id: dict[str, str],
     taxonomy: Taxonomy,
+    in_scope: set[str] | None = None,
 ) -> ExtractionEval:
     by_id = {lb.line_id: lb for lb in labels}
+    outside = []
+    if in_scope is not None:
+        outside = [lb for i, lb in by_id.items() if i not in in_scope]
+        by_id = {i: lb for i, lb in by_id.items() if i in in_scope}
     scores = {f: FieldScore() for f in FIELDS}
     mismatches: list[Mismatch] = []
     n_scored, unmapped_et, unmapped_fr = 0, Counter(), Counter()
@@ -176,6 +194,12 @@ def evaluate_extraction(
                 ))
     missing = [lb for i, lb in by_id.items() if i not in seen]
     n_missing = len(missing)
+    if in_scope is not None:
+        for lb in missing:
+            truth = _truth_values(lb, taxonomy)
+            for f in FIELDS:
+                scores[f].n += 1
+                scores[f].fn += f == "timestamp" or truth[f] is not None
     return ExtractionEval(
         scores=scores, n_scored=n_scored, n_missing=n_missing,
         n_missing_incident=sum(lb.role != "noise" for lb in missing),
@@ -184,4 +208,6 @@ def evaluate_extraction(
         unmapped_event_types=dict(unmapped_et.most_common()),
         unmapped_failure_reasons=dict(unmapped_fr.most_common()),
         mismatches=mismatches,
+        n_out_of_scope=len(outside),
+        n_out_of_scope_incident=sum(lb.role != "noise" for lb in outside),
     )

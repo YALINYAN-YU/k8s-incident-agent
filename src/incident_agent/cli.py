@@ -107,7 +107,15 @@ def _cmd_eval_extract(args: argparse.Namespace) -> int:
             if x]
     lines = [x for e in exts for x in e.lines]
     raw = {x.line_id: x.raw for x in source.logs()}
-    ev = evaluate_extraction(lines, truth.labels, raw, load_taxonomy(args.taxonomy))
+    if not args.windows.exists():
+        print(f"{args.windows} not found; run `incident-agent windows` first")
+        return 2
+    in_scope = {
+        r.rec_id
+        for x in args.windows.read_text().splitlines() if x
+        for r in Window.model_validate_json(x).records
+    }
+    ev = evaluate_extraction(lines, truth.labels, raw, load_taxonomy(args.taxonomy), in_scope)
     print(ev.summary())
     if ev.unmapped_event_types:
         print("unmapped event types:", dict(list(ev.unmapped_event_types.items())[:15]))
@@ -149,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
     ev = sub.add_parser("eval-extract", help="score extraction output against labels.jsonl")
     ev.add_argument("--data", type=Path, default=Path("data/synthetic"))
     ev.add_argument("--extracted", type=Path, default=Path("out/extracted.jsonl"))
+    ev.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"),
+                    help="score only lines inside these windows")
     ev.add_argument("--taxonomy", type=Path, default=None)
     ev.add_argument("--out", type=Path, default=Path("out/extraction_eval.json"))
     ev.set_defaults(func=_cmd_eval_extract)

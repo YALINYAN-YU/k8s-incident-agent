@@ -118,3 +118,13 @@ def test_unmapped_labels_are_reported():
     ev = evaluate_extraction([ext("L1", "daily_summary", "cosmic_rays")], [lab("L1")], {}, TAX)
     assert ev.unmapped_event_types == {"daily_summary": 1}
     assert ev.unmapped_failure_reasons == {"cosmic_rays": 1}
+
+
+def test_in_scope_excludes_outside_lines_and_counts_lost_lines_as_misses():
+    labels = [lab("L1", namespace="ml"), lab("L2", namespace="ml"), lab("L3", namespace="ml")]
+    ev = evaluate_extraction([ext("L1", namespace="ml")], labels, {}, TAX, {"L1", "L2", "E1"})
+    assert (ev.n_scored, ev.n_missing, ev.n_out_of_scope) == (1, 1, 1)
+    ns = ev.scores["namespace"]  # L2 was in a window but lost; L3 was never sent
+    assert (ns.tp, ns.fp, ns.fn, ns.n) == (1, 0, 1, 2)
+    ts = ev.scores["timestamp"]
+    assert (ts.tp, ts.fn, ts.n) == (1, 1, 2)
