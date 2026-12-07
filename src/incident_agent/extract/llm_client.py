@@ -26,6 +26,7 @@ from typing import Protocol
 from pydantic import BaseModel, ValidationError
 
 from incident_agent.extract.prompts import PROMPT_VERSION, SYSTEM, user_message
+from incident_agent.extract.schema import freeform_model
 from incident_agent.schemas import ChunkExtraction, ExtractedLine, Record
 
 
@@ -64,7 +65,7 @@ def load_api_key(env_file: Path | str = ".env") -> str | None:
 class AnthropicClient:
     def __init__(
         self, api_key: str, *, max_tokens: int, effort: str, max_retries: int,
-        schema_model: type[BaseModel] = ChunkExtraction,
+        schema_model: type[BaseModel] | None = None,
     ):
         import anthropic
 
@@ -72,7 +73,7 @@ class AnthropicClient:
         self._client = anthropic.Anthropic(api_key=api_key, max_retries=max_retries)
         self._max_tokens = max_tokens
         self._effort = effort
-        self._schema = anthropic.transform_schema(schema_model)
+        self._schema = anthropic.transform_schema(schema_model or freeform_model())
 
     def complete(self, *, model: str, system: str, messages: list[dict]) -> LLMReply:
         resp = self._client.messages.create(

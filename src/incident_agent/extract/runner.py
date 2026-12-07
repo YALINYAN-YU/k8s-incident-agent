@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from incident_agent.extract.chunker import event_to_extracted, log_chunks
 from incident_agent.extract.llm_client import ExtractionError, ExtractionService
+from incident_agent.extract.namespace import with_parsed_namespace
 from incident_agent.schemas import ExtractedLine, Window, WindowExtraction
 
 
@@ -26,7 +27,7 @@ def _extract_window(svc: ExtractionService, w: Window, chunk_lines: int) -> Wind
         except ExtractionError as e:  # one bad chunk != failed run; API/auth errors still abort
             error = f"{type(e).__name__}: {e}"[:300]
             continue
-        lines += got
+        lines += with_parsed_namespace(got, chunk)
         cost += c
     return WindowResult(
         WindowExtraction(window_id=w.window_id, lines=lines, n_chunks=n_chunks, error=error), cost

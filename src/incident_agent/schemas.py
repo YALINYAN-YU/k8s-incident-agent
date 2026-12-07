@@ -116,7 +116,7 @@ class ExtractedLine(BaseModel):
     level: Level | None
     event_type: str  # short snake_case label for what happened (mapped to a taxonomy later)
     failure_reason: str | None  # short snake_case cause if the line reports a failure
-    namespace: str | None
+    namespace: str | None = None  # not asked of the LLM: filled from the parsed record
     pod: str | None
     autoscaler_id: str | None
     workflow_id: str | None

@@ -6,7 +6,7 @@ from incident_agent.extract.schema import llm_event_types, llm_reasons
 from incident_agent.mapping.taxonomy import Taxonomy
 from incident_agent.schemas import Record
 
-PROMPT_VERSION = "extract-v2"
+PROMPT_VERSION = "extract-v3"
 
 SYSTEM = """You turn raw log lines from a Kubernetes platform into structured records.
 
@@ -22,11 +22,8 @@ Fields:
   scale_up_failed, activity_timeout, status_sync_stale). Judge by the line's actual meaning,
   not by words like "error" or "timeout" alone: some benign lines contain them.
 - failure_reason: short snake_case cause if the line reports a failure, else null.
-- namespace, pod, autoscaler_id, workflow_id: copy an identifier only if its value is written
-  in this line's text; otherwise null. A namespace is written as ns=<x>, "namespace":"<x>",
-  "namespace <x>" or "in <x>" (e.g. "for job in <x>"). namespace is null unless the line itself
-  names it: never guess it from pod, job, workflow or autoscaler names, or from other lines.
-  When unsure, null."""
+- pod, autoscaler_id, workflow_id: copy the identifier only if its value is written in this
+  line's text; otherwise null. Never infer an id from other lines. Do not output a namespace."""
 
 VOCAB_INTRO = """
 

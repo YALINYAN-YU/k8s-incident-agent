@@ -164,7 +164,7 @@ def test_constrained_model_rejects_unknown_labels():
     from incident_agent.mapping.taxonomy import load_taxonomy
 
     m = constrained_model(load_taxonomy("config/taxonomy.yaml"))
-    base = dict(line_id="L1", timestamp=None, level=None, namespace=None, pod=None,
+    base = dict(line_id="L1", timestamp=None, level=None, pod=None,
                 autoscaler_id=None, workflow_id=None)
     ok = {"lines": [{**base, "event_type": "sync_stuck", "failure_reason": None}]}
     assert m.model_validate(ok)
@@ -173,7 +173,7 @@ def test_constrained_model_rejects_unknown_labels():
         m.model_validate(bad)
 
 
-def test_system_prompt_lists_every_offered_id_and_namespace_rule():
+def test_system_prompt_lists_every_offered_id_and_no_namespace():
     from incident_agent.extract.prompts import SYSTEM, build_system
     from incident_agent.extract.schema import llm_event_types, llm_reasons
     from incident_agent.mapping.taxonomy import load_taxonomy
@@ -183,8 +183,7 @@ def test_system_prompt_lists_every_offered_id_and_namespace_rule():
     for i, d in llm_event_types(tax) + llm_reasons(tax):
         assert f"- {i}: {d}" in sp and d
     flat = " ".join(SYSTEM.split())
-    assert "namespace is null unless the line itself names it" in flat
-    assert '"in <x>"' in flat  # "for job in <ns>" is a real namespace mention
+    assert "Do not output a namespace" in flat
 
 
 def test_canonical_ids_map_to_themselves_and_other_is_flagged():
@@ -263,6 +262,7 @@ def test_cli_extract_passes_constrained_schema_by_default(monkeypatch, tmp_path)
     seen = _run_cli_extract(monkeypatch, tmp_path)
     fields = seen["schema_model"].model_json_schema()["$defs"]["ConstrainedLine"]["properties"]
     assert "enum" in fields["event_type"] and "other" in fields["event_type"]["enum"]
+    assert "namespace" not in fields
     assert "event_type ids:" in seen["system"] and "- other: none of the above" in seen["system"]
 
 
@@ -270,4 +270,52 @@ def test_cli_extract_free_form_uses_permissive_schema(monkeypatch, tmp_path):
     from incident_agent.extract.prompts import SYSTEM
 
     seen = _run_cli_extract(monkeypatch, tmp_path, "--free-form")
-    assert seen["schema_model"] is ChunkExtraction and seen["system"] == SYSTEM
+    props = seen["schema_model"].model_json_schema()["$defs"]["LineSchema"]["properties"]
+    assert "enum" not in str(props["event_type"]) and seen["system"] == SYSTEM
+    assert "namespace" not in props
+
+
+def test_namespace_schema_excludes_namespace_in_both_modes():
+    import anthropic
+
+    from incident_agent.extract.schema import constrained_model, freeform_model
+    from incident_agent.mapping.taxonomy import load_taxonomy
+
+    for m in (constrained_model(load_taxonomy("config/taxonomy.yaml")), freeform_model()):
+        sent = anthropic.transform_schema(m)
+        (line,) = sent["$defs"].values()
+        assert "namespace" not in line["properties"]
+        assert "namespace" not in line["required"]
+
+
+def test_namespace_comes_from_the_parsed_record_not_the_model():
+    """A JSON temporal line carries "namespace"; the model's own value (even a wrong or missing
+    one) is replaced by the parser's. A line with no namespace gets null."""
+    from incident_agent.extract.namespace import with_parsed_namespace
+    from incident_agent.ingest.parse import parse_resources
+
+    raw = ('{"ts":"2025-03-01T23:32:40.155Z","level":"error","logger":"temporal.worker",'
+           '"namespace":"batch","workflow_id":"wf-4dbcecc2","msg":"ActivityTimeout"}')
+    plain = "2025/03/01 19:48:28 [WARN] jobtemplate-reconciler: waiting for pod to be scheduled"
+    recs = [
+        Record(rec_id="L1", kind="log", timestamp=T0, source="temporal", level="ERROR",
+               resources=parse_resources(raw), text=raw),
+        Record(rec_id="L2", kind="log", timestamp=T0, source="job_template", level="WARN",
+               resources=parse_resources(plain), text=plain),
+    ]
+    assert recs[0].resources.namespace == "batch" and recs[1].resources.namespace is None
+    llm = [
+        ChunkExtraction.model_validate_json(FakeLLMClient._answer("[L1] x")).lines[0]
+        .model_copy(update={"line_id": "L1", "namespace": None}),  # model missed it
+        ChunkExtraction.model_validate_json(FakeLLMClient._answer("[L2] x")).lines[0]
+        .model_copy(update={"line_id": "L2", "namespace": "team-alpha"}),  # model inferred one
+    ]
+    out = with_parsed_namespace(llm, recs)
+    assert [x.namespace for x in out] == ["batch", None]
+
+
+def test_run_extraction_applies_parsed_namespace():
+    w = window(n_logs=3, n_events=0)  # rec() records carry namespace="ml-jobs"
+    s, _ = svc(FakeLLMClient())
+    (res,) = run_extraction(s, [w], workers=1, chunk_lines=10)
+    assert {x.namespace for x in res.extraction.lines} == {"ml-jobs"}

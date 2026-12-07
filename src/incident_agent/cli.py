@@ -14,14 +14,15 @@ from incident_agent.extract.llm_client import (
     ExtractionService,
     load_api_key,
 )
+from incident_agent.extract.namespace import with_parsed_namespace
 from incident_agent.extract.prompts import SYSTEM, build_system
 from incident_agent.extract.runner import run_extraction
-from incident_agent.extract.schema import constrained_model
+from incident_agent.extract.schema import constrained_model, freeform_model
 from incident_agent.ingest.jsonl import JsonlDataSource, write_dataset
 from incident_agent.ingest.load import load_records
 from incident_agent.ingest.windowing import build_windows
 from incident_agent.mapping.taxonomy import load_taxonomy
-from incident_agent.schemas import ChunkExtraction, Window, WindowExtraction
+from incident_agent.schemas import Window, WindowExtraction
 
 
 def _cmd_gen(args: argparse.Namespace) -> int:
@@ -78,7 +79,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             return 2
         client = AnthropicClient(
             key, max_tokens=cfg.max_tokens, effort=cfg.effort, max_retries=cfg.api_max_retries,
-            schema_model=constrained_model(tax) if tax else ChunkExtraction,
+            schema_model=constrained_model(tax) if tax else freeform_model(),
         )
     meter = CostMeter(load_pricing(), max_cost=args.max_cost)
     svc = ExtractionService(
@@ -115,11 +116,13 @@ def _cmd_eval_extract(args: argparse.Namespace) -> int:
     if not args.windows.exists():
         print(f"{args.windows} not found; run `incident-agent windows` first")
         return 2
-    in_scope = {
-        r.rec_id
-        for x in args.windows.read_text().splitlines() if x
+    records = [
+        r for x in args.windows.read_text().splitlines() if x
         for r in Window.model_validate_json(x).records
-    }
+    ]
+    in_scope = {r.rec_id for r in records}
+    if args.parsed_namespace:  # re-score old extractions as if namespace came from the parser
+        lines = with_parsed_namespace(lines, records)
     ev = evaluate_extraction(lines, truth.labels, raw, load_taxonomy(args.taxonomy), in_scope)
     print(ev.summary())
     if ev.unmapped_event_types:
@@ -170,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"),
                     help="score only lines inside these windows")
     ev.add_argument("--taxonomy", type=Path, default=None)
+    ev.add_argument("--parsed-namespace", action="store_true",
+                    help="replace each line's namespace with the parser's (as `extract` now does)")
     ev.add_argument("--out", type=Path, default=Path("out/extraction_eval.json"))
     ev.set_defaults(func=_cmd_eval_extract)
 
