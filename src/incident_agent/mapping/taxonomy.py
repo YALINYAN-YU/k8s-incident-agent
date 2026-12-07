@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from incident_agent.schemas import ExtractedLine
 
 DEFAULT_TAXONOMY_PATH = Path("config/taxonomy.yaml")
+OTHER = "other"  # the constrained extractor's out-of-vocabulary fallback
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
@@ -28,6 +29,9 @@ class EventTypeRule(BaseModel):
     id: str
     match: list[str]
     requires_reason: bool = False
+    event_only: bool = False  # match the event type alone, ignoring the failure reason
+    k8s_only: bool = False  # emitted by the K8s Event adapter; not offered to the LLM
+    description: str = ""  # definition shown to the LLM
     reason_match: list[str] = Field(default_factory=list)  # reason must also match, if set
 
 
@@ -35,10 +39,12 @@ class ReasonRule(BaseModel):
     id: str
     category: str
     match: list[str]
+    description: str = ""
 
 
 class Taxonomy(BaseModel):
     default_event_type: str = "noise"
+    noise_description: str = ""
     event_types: list[EventTypeRule]
     k8s_reasons: dict[str, str] = Field(default_factory=dict)
     failure_reasons: list[ReasonRule]
@@ -49,8 +55,24 @@ class Taxonomy(BaseModel):
     def categories(self) -> dict[str, str]:
         return {r.id: r.category for r in self.failure_reasons}
 
+    @property
+    def event_type_ids(self) -> list[str]:
+        return [r.id for r in self.event_types]
+
+    @property
+    def reason_ids(self) -> list[str]:
+        return [r.id for r in self.failure_reasons]
+
     def event_type(self, event_type: str, failure_reason: str | None) -> tuple[str, bool]:
-        """Return (canonical event type, matched). Unmatched labels get the default."""
+        """Return (canonical event type, matched). Unmatched labels get the default.
+
+        A label that already is a canonical id (the constrained extractor's output) maps to
+        itself; the extractor's "other" fallback is reported as unmatched.
+        """
+        if event_type == OTHER:
+            return self.default_event_type, False
+        if event_type in self.event_type_ids or event_type == self.default_event_type:
+            return event_type, True
         if event_type.startswith("k8s_") and (key := event_type[4:]) in self.k8s_reasons:
             return self.k8s_reasons[key], True
         et = normalize_text(event_type)
@@ -61,13 +83,17 @@ class Taxonomy(BaseModel):
                 continue
             if rule.reason_match and not _any(rule.reason_match, rs):
                 continue
-            if _any(rule.match, text):
+            if _any(rule.match, et if rule.event_only else text):
                 return rule.id, True
         return self.default_event_type, False
 
     def failure_reason(self, reason: str | None) -> tuple[str | None, bool]:
         if not reason:
             return None, True
+        if reason == OTHER:
+            return self.unmapped_reason, False
+        if reason in self.reason_ids:
+            return reason, True
         text = normalize_text(reason)
         for rule in self.failure_reasons:
             if _any(rule.match, text):

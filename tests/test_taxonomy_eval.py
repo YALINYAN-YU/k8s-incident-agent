@@ -40,9 +40,20 @@ def test_normalize_text():
     ("totally_unknown_thing", None, "noise"),
     ("k8s_oom_killed", "oom_killed", "oom_killed"),
     ("k8s_back_off", "back_off", "pod_backoff"),
+    ("job_not_started", "job_not_started", "sync_stuck"),  # was pod_started
+    ("status_sync_stuck", "job_not_started", "sync_stuck"),
+    ("pod_not_started", "never_started", "sync_stuck"),
+    ("pod_started", None, "pod_started"),
+    ("container_started", None, "pod_started"),
 ])
 def test_event_type_mapping(et, fr, want):
     assert TAX.event_type(et, fr)[0] == want
+
+
+def test_not_started_is_never_pod_started():
+    for et, fr in [("job_not_started", "job_not_started"), ("job_start_delayed", "not_started"),
+                   ("x", "never_started"), ("pod_not_started", None)]:
+        assert TAX.event_type(et, fr)[0] != "pod_started"
 
 
 def test_unmatched_event_type_is_flagged():

@@ -139,3 +139,135 @@ def test_api_key_from_env_then_dotenv(tmp_path, monkeypatch):
     env.write_text("ANTHROPIC_API_KEY=\n")
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     assert load_api_key(env) is None
+
+
+# --- taxonomy-constrained extraction -------------------------------------------------------
+def test_constrained_schema_is_a_closed_enum_with_other():
+    from incident_agent.extract.schema import constrained_model, llm_event_types
+    from incident_agent.mapping.taxonomy import load_taxonomy
+
+    tax = load_taxonomy("config/taxonomy.yaml")
+    line = constrained_model(tax).model_json_schema()["$defs"]["ConstrainedLine"]["properties"]
+    et = line["event_type"]["enum"]
+    assert "other" in et and "noise" in et and "sync_stuck" in et
+    assert "pod_started" not in et  # k8s-adapter-only ids are not offered for log lines
+    assert [i for i, _ in llm_event_types(tax)] == et[:-1]
+    fr = next(x["enum"] for x in line["failure_reason"]["anyOf"] if "enum" in x)
+    assert "job_not_started" in fr and "other" in fr
+    assert {"type": "null"} in line["failure_reason"]["anyOf"]
+
+
+def test_constrained_model_rejects_unknown_labels():
+    from pydantic import ValidationError
+
+    from incident_agent.extract.schema import constrained_model
+    from incident_agent.mapping.taxonomy import load_taxonomy
+
+    m = constrained_model(load_taxonomy("config/taxonomy.yaml"))
+    base = dict(line_id="L1", timestamp=None, level=None, namespace=None, pod=None,
+                autoscaler_id=None, workflow_id=None)
+    ok = {"lines": [{**base, "event_type": "sync_stuck", "failure_reason": None}]}
+    assert m.model_validate(ok)
+    bad = {"lines": [{**base, "event_type": "status_drift", "failure_reason": None}]}
+    with pytest.raises(ValidationError):
+        m.model_validate(bad)
+
+
+def test_system_prompt_lists_every_offered_id_and_namespace_rule():
+    from incident_agent.extract.prompts import SYSTEM, build_system
+    from incident_agent.extract.schema import llm_event_types, llm_reasons
+    from incident_agent.mapping.taxonomy import load_taxonomy
+
+    tax = load_taxonomy("config/taxonomy.yaml")
+    sp = build_system(tax)
+    for i, d in llm_event_types(tax) + llm_reasons(tax):
+        assert f"- {i}: {d}" in sp and d
+    flat = " ".join(SYSTEM.split())
+    assert "namespace is null unless the line itself names it" in flat
+    assert '"in <x>"' in flat  # "for job in <ns>" is a real namespace mention
+
+
+def test_canonical_ids_map_to_themselves_and_other_is_flagged():
+    from incident_agent.mapping.taxonomy import load_taxonomy
+
+    tax = load_taxonomy("config/taxonomy.yaml")
+    assert tax.event_type("sync_stuck", None) == ("sync_stuck", True)  # not re-derived by regex
+    assert tax.event_type("other", "other") == ("noise", False)
+    assert tax.failure_reason("job_not_started") == ("job_not_started", True)
+    assert tax.failure_reason("other") == ("unmapped", False)
+
+
+def test_cache_key_depends_on_system_prompt(tmp_path):
+    a, _ = svc(FakeLLMClient(), tmp_path)
+    b, _ = svc(FakeLLMClient(), tmp_path)
+    b.system = "different vocabulary"
+    assert a.cache_key([rec(1)]) != b.cache_key([rec(1)])
+
+
+def test_cost_cap_aborts_the_run():
+    from incident_agent.extract.llm_client import CostCapExceeded, LLMReply
+
+    meter = CostMeter({"m": {"input": 1.0, "output": 2.0}}, max_cost=0.001)
+    meter.add("m", LLMReply("x", 100, 100))  # $0.0003
+    with pytest.raises(CostCapExceeded):
+        meter.add("m", LLMReply("x", 5000, 5000))
+
+
+def test_transform_schema_output_keeps_the_enums():
+    """What the API actually receives (after anthropic.transform_schema), not just the model."""
+    import anthropic
+
+    from incident_agent.extract.schema import constrained_model
+    from incident_agent.mapping.taxonomy import load_taxonomy
+
+    tax = load_taxonomy("config/taxonomy.yaml")
+    sent = anthropic.transform_schema(constrained_model(tax))
+    props = sent["$defs"]["ConstrainedLine"]["properties"]
+    et = props["event_type"]["enum"]
+    assert et[-2:] == ["noise", "other"] and "sync_stuck" in et
+    fr_any = props["failure_reason"]["anyOf"]
+    fr = next(x["enum"] for x in fr_any if "enum" in x)
+    assert fr[-1] == "other" and "job_not_started" in fr and {"type": "null"} in fr_any
+    assert sent["additionalProperties"] is False
+    # the permissive default has no such enum
+    loose = anthropic.transform_schema(ChunkExtraction)
+    assert "enum" not in str(loose["$defs"]["ExtractedLine"]["properties"]["event_type"])
+
+
+def _run_cli_extract(monkeypatch, tmp_path, *extra):
+    """Run `extract` with a spy in place of AnthropicClient; return what it was given."""
+    from incident_agent import cli
+
+    seen = {}
+
+    class Spy(FakeLLMClient):
+        def __init__(self, key, **kw):
+            super().__init__()
+            seen["schema_model"] = kw["schema_model"]
+
+        def complete(self, *, model, system, messages):
+            seen["system"] = system
+            return super().complete(model=model, system=system, messages=messages)
+
+    monkeypatch.setattr(cli, "AnthropicClient", Spy)
+    monkeypatch.setattr(cli, "load_api_key", lambda *a, **k: "test-key")
+    wp = tmp_path / "w.jsonl"
+    wp.write_text(window(n_logs=2, n_events=0).model_dump_json() + "\n")
+    rc = cli.main(["extract", "--windows", str(wp), "--out", str(tmp_path / "o.jsonl"),
+                   "--no-cache", *extra])
+    assert rc == 0
+    return seen
+
+
+def test_cli_extract_passes_constrained_schema_by_default(monkeypatch, tmp_path):
+    seen = _run_cli_extract(monkeypatch, tmp_path)
+    fields = seen["schema_model"].model_json_schema()["$defs"]["ConstrainedLine"]["properties"]
+    assert "enum" in fields["event_type"] and "other" in fields["event_type"]["enum"]
+    assert "event_type ids:" in seen["system"] and "- other: none of the above" in seen["system"]
+
+
+def test_cli_extract_free_form_uses_permissive_schema(monkeypatch, tmp_path):
+    from incident_agent.extract.prompts import SYSTEM
+
+    seen = _run_cli_extract(monkeypatch, tmp_path, "--free-form")
+    assert seen["schema_model"] is ChunkExtraction and seen["system"] == SYSTEM

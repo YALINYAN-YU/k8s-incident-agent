@@ -14,12 +14,14 @@ from incident_agent.extract.llm_client import (
     ExtractionService,
     load_api_key,
 )
+from incident_agent.extract.prompts import SYSTEM, build_system
 from incident_agent.extract.runner import run_extraction
+from incident_agent.extract.schema import constrained_model
 from incident_agent.ingest.jsonl import JsonlDataSource, write_dataset
 from incident_agent.ingest.load import load_records
 from incident_agent.ingest.windowing import build_windows
 from incident_agent.mapping.taxonomy import load_taxonomy
-from incident_agent.schemas import Window, WindowExtraction
+from incident_agent.schemas import ChunkExtraction, Window, WindowExtraction
 
 
 def _cmd_gen(args: argparse.Namespace) -> int:
@@ -66,6 +68,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     windows = [Window.model_validate_json(x) for x in args.windows.read_text().splitlines() if x]
     if args.limit is not None:
         windows = windows[: args.limit]
+    tax = None if args.free_form else load_taxonomy(args.taxonomy)
     if args.fake:
         client, model = FakeLLMClient(), "fake"
     else:
@@ -74,12 +77,14 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             print("ANTHROPIC_API_KEY not found in the environment or .env (use --fake to dry-run)")
             return 2
         client = AnthropicClient(
-            key, max_tokens=cfg.max_tokens, effort=cfg.effort, max_retries=cfg.api_max_retries
+            key, max_tokens=cfg.max_tokens, effort=cfg.effort, max_retries=cfg.api_max_retries,
+            schema_model=constrained_model(tax) if tax else ChunkExtraction,
         )
-    meter = CostMeter(load_pricing())
+    meter = CostMeter(load_pricing(), max_cost=args.max_cost)
     svc = ExtractionService(
         client, model=model, meter=meter, validation_retries=cfg.validation_retries,
         cache_dir=None if args.no_cache else cfg.cache_dir,
+        system=build_system(tax) if tax else SYSTEM,
     )
     print(f"extracting {len(windows)} windows with model={model} workers={workers}")
     results = run_extraction(svc, windows, workers=workers, chunk_lines=cfg.chunk_lines)
@@ -151,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     ext.add_argument("--workers", type=int, help="override extract.workers")
     ext.add_argument("--model", help="override extract.model")
     ext.add_argument("--no-cache", action="store_true", help="disable the on-disk cache")
+    ext.add_argument("--max-cost", type=float, default=0.25,
+                     help="abort when spend exceeds this many USD (default 0.25)")
+    ext.add_argument("--free-form", action="store_true",
+                     help="no taxonomy constraint: free-form labels (the extract-v1 style)")
+    ext.add_argument("--taxonomy", type=Path, default=None, help="taxonomy YAML for the vocabulary")
     ext.add_argument("--fake", action="store_true", help="offline fake LLM (no key, no cost)")
     ext.set_defaults(func=_cmd_extract)
 

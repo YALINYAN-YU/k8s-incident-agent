@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from incident_agent.extract.prompts import PROMPT_VERSION, SYSTEM, user_message
 from incident_agent.schemas import ChunkExtraction, ExtractedLine, Record
@@ -38,6 +38,10 @@ class LLMReply:
 
 class ExtractionError(Exception):
     pass
+
+
+class CostCapExceeded(Exception):
+    """Spend crossed the configured cap; deliberately not an ExtractionError (aborts the run)."""
 
 
 class LLMClient(Protocol):
@@ -58,14 +62,17 @@ def load_api_key(env_file: Path | str = ".env") -> str | None:
 
 
 class AnthropicClient:
-    def __init__(self, api_key: str, *, max_tokens: int, effort: str, max_retries: int):
+    def __init__(
+        self, api_key: str, *, max_tokens: int, effort: str, max_retries: int,
+        schema_model: type[BaseModel] = ChunkExtraction,
+    ):
         import anthropic
 
         self._anthropic = anthropic
         self._client = anthropic.Anthropic(api_key=api_key, max_retries=max_retries)
         self._max_tokens = max_tokens
         self._effort = effort
-        self._schema = anthropic.transform_schema(ChunkExtraction)
+        self._schema = anthropic.transform_schema(schema_model)
 
     def complete(self, *, model: str, system: str, messages: list[dict]) -> LLMReply:
         resp = self._client.messages.create(
@@ -87,6 +94,7 @@ class AnthropicClient:
 @dataclass
 class CostMeter:
     pricing: dict[str, dict[str, float]]
+    max_cost: float | None = None  # raise CostCapExceeded once total spend exceeds this (USD)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     input_tokens: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     output_tokens: dict[str, int] = field(default_factory=lambda: defaultdict(int))
@@ -99,6 +107,8 @@ class CostMeter:
             self.calls += 1
             self.input_tokens[model] += reply.input_tokens
             self.output_tokens[model] += reply.output_tokens
+            if self.max_cost is not None and self.total_cost > self.max_cost:
+                raise CostCapExceeded(f"spend ${self.total_cost:.4f} exceeded cap ${self.max_cost}")
         return self.cost(model, reply.input_tokens, reply.output_tokens)
 
     def cost(self, model: str, inp: int, out: int) -> float:
@@ -126,14 +136,14 @@ class CostMeter:
 class ExtractionService:
     def __init__(
         self, client: LLMClient, *, model: str, meter: CostMeter,
-        cache_dir: Path | None, validation_retries: int = 2,
+        cache_dir: Path | None, validation_retries: int = 2, system: str = SYSTEM,
     ):
-        self.client, self.model, self.meter = client, model, meter
+        self.client, self.model, self.meter, self.system = client, model, meter, system
         self.cache_dir, self.validation_retries = cache_dir, validation_retries
 
     def cache_key(self, chunk: list[Record]) -> str:
         h = hashlib.sha256()
-        for part in (self.model, PROMPT_VERSION, SYSTEM, user_message(chunk)):
+        for part in (self.model, PROMPT_VERSION, self.system, user_message(chunk)):
             h.update(part.encode())
             h.update(b"\x00")
         return h.hexdigest()
@@ -155,7 +165,7 @@ class ExtractionService:
         messages: list[dict] = [{"role": "user", "content": user_message(chunk)}]
         spent, last_err = 0.0, ""
         for _ in range(self.validation_retries + 1):
-            reply = self.client.complete(model=self.model, system=SYSTEM, messages=messages)
+            reply = self.client.complete(model=self.model, system=self.system, messages=messages)
             spent += self.meter.add(self.model, reply)
             try:
                 lines = self._validate(reply.text, chunk)
