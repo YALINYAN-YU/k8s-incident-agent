@@ -10,6 +10,12 @@ reports (root cause, impact, evidence, next steps), with evaluation against grou
 
 On hard data the agent (`claude-haiku-5-5`) gets 30.7 of 32 fault types (mean of 3 runs) against 25 for the rule baseline and 8 for the earliest-line baseline; on easy data it ties the rule baseline at 32/32. The lead comes from root lines outside the window, which only the agent can look up. All data is synthetic: see [the results and their limits](docs/results/m5a2-easy-vs-hard.md).
 
+## How this was built
+
+I set the requirements, architecture and eval design, reviewed every plan and requested changes.
+Claude Code implemented. [docs/decisions.md](docs/decisions.md) lists the key decisions, why they
+were made, and which were mine and which Claude Code proposed.
+
 ## Quick start
 
 ```bash
