@@ -1,0 +1,137 @@
+{
+ "rule": {
+  "n_fault": 32,
+  "n_noise": 8,
+  "fault_correct": 25,
+  "noise_correct": 8,
+  "component_correct": 25,
+  "root_line_found": 24,
+  "cited": 64,
+  "cited_in_incident": 64,
+  "unseen_ids": 0,
+  "errors": 0,
+  "tool_calls": 0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cost": 0.0,
+  "latency_s": 0.0,
+  "evidence_dropped": 0,
+  "distractor_cited": 0,
+  "windows_with_lookup": 0,
+  "capped": 0,
+  "group_n": {
+   "lookback": 8,
+   "distractor": 8,
+   "plain": 8,
+   "symptom_first": 8
+  },
+  "group_correct": {
+   "lookback": 1,
+   "distractor": 8,
+   "plain": 8,
+   "symptom_first": 8
+  },
+  "group_root_cited": {
+   "lookback": 0,
+   "distractor": 8,
+   "plain": 8,
+   "symptom_first": 8
+  },
+  "group_lookup": {
+   "lookback": 0,
+   "distractor": 0,
+   "plain": 0,
+   "symptom_first": 0
+  }
+ },
+ "earliest": {
+  "n_fault": 32,
+  "n_noise": 8,
+  "fault_correct": 7,
+  "noise_correct": 8,
+  "component_correct": 7,
+  "root_line_found": 7,
+  "cited": 40,
+  "cited_in_incident": 17,
+  "unseen_ids": 0,
+  "errors": 0,
+  "tool_calls": 0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cost": 0.0,
+  "latency_s": 0.0,
+  "evidence_dropped": 0,
+  "distractor_cited": 18,
+  "windows_with_lookup": 0,
+  "capped": 0,
+  "group_n": {
+   "lookback": 8,
+   "distractor": 8,
+   "plain": 8,
+   "symptom_first": 8
+  },
+  "group_correct": {
+   "lookback": 0,
+   "distractor": 0,
+   "plain": 7,
+   "symptom_first": 0
+  },
+  "group_root_cited": {
+   "lookback": 0,
+   "distractor": 0,
+   "plain": 7,
+   "symptom_first": 0
+  },
+  "group_lookup": {
+   "lookback": 0,
+   "distractor": 0,
+   "plain": 0,
+   "symptom_first": 0
+  }
+ },
+ "agent": {
+  "n_fault": 32,
+  "n_noise": 8,
+  "fault_correct": 31,
+  "noise_correct": 8,
+  "component_correct": 30,
+  "root_line_found": 30,
+  "cited": 194,
+  "cited_in_incident": 182,
+  "unseen_ids": 1,
+  "errors": 0,
+  "tool_calls": 103,
+  "input_tokens": 411882,
+  "output_tokens": 25442,
+  "cost": 0.053909200000000004,
+  "latency_s": 222.8295768850021,
+  "evidence_dropped": 0,
+  "distractor_cited": 8,
+  "windows_with_lookup": 38,
+  "capped": 0,
+  "group_n": {
+   "lookback": 8,
+   "distractor": 8,
+   "plain": 8,
+   "symptom_first": 8
+  },
+  "group_correct": {
+   "lookback": 7,
+   "distractor": 8,
+   "plain": 8,
+   "symptom_first": 8
+  },
+  "group_root_cited": {
+   "lookback": 6,
+   "distractor": 8,
+   "plain": 8,
+   "symptom_first": 8
+  },
+  "group_lookup": {
+   "lookback": 8,
+   "distractor": 6,
+   "plain": 8,
+   "symptom_first": 8
+  }
+ }
+}

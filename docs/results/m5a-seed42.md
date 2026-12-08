@@ -1,5 +1,11 @@
 # M5a: root-cause results on seed 42
 
+> **Correction (2026-12-08): the baseline numbers below are too low.** They were computed from an
+> old extraction run with free-form labels (162 of 167 log lines outside the taxonomy), which
+> handicapped both baselines. Do not rely on the agent's lead over them. In
+> [M5a.2](m5a2-easy-vs-hard.md), with taxonomy-constrained extraction and 40 easy incidents, the
+> rule baseline and the agent both score 32/32. These 20 windows were not re-scored.
+
 One live run on 2026-12-08: `claude-haiku-5-5`, effort `low`, prompt `rca-v1`, 20 windows of
 synthetic data (16 with a fault, 4 noise-only). Raw scores: [m5a-seed42.json](m5a-seed42.json).
 

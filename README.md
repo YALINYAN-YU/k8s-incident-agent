@@ -6,7 +6,9 @@ reports (root cause, impact, evidence, next steps), with evaluation against grou
 > **All sample data in this repo is synthetic.** It is produced by `incident_agent.datagen`
 > from a seeded generator. No real company logs or cluster data are used.
 
-**Status:** milestone 5 of 8 (data source interface, synthetic generator, ingestion and windowing, LLM extraction, taxonomy mapping, extraction eval, and a first RCA agent with two rule baselines). In one live run on the 20 seed-42 windows (`claude-haiku-5-5`, prompt `rca-v1`) the agent got 16/16 fault types and 4/4 noise windows, against 14/16 for the rule baseline and 13/16 for the earliest-line baseline. This is easy synthetic data with no held-out test, so it says little about real logs. Grafana dashboards and the concurrency benchmark are not built.
+**Status:** milestone 5 of 8 (data source interface, synthetic generator, ingestion and windowing, LLM extraction, taxonomy mapping, extraction eval, and an RCA agent with two rule baselines, tested on easy and hard data). Grafana dashboards and the concurrency benchmark are not built.
+
+On hard data the agent (`claude-haiku-5-5`) gets 30.7 of 32 fault types (mean of 3 runs) against 25 for the rule baseline and 8 for the earliest-line baseline; on easy data it ties the rule baseline at 32/32. The lead comes from root lines outside the window, which only the agent can look up. All data is synthetic: see [the results and their limits](docs/results/m5a2-easy-vs-hard.md).
 
 ## Quick start
 
@@ -76,10 +78,12 @@ in `config/settings.yaml`. `max_total_cost_usd` caps one whole run, all windows 
 checked after each call, so spend can pass it by one call.
 
 Two baselines work from the extraction output: `rule` takes the highest-priority fault signal
-anywhere in the window; `earliest` takes the first WARN/ERROR line as the root cause. The
-generator always emits the root cause first, so `earliest` does well for a reason that will not
-hold on real logs, and "root line cited" is flattered for the same reason. Read agent scores
-against both.
+anywhere in the window; `earliest` takes the first WARN/ERROR line as the root cause. Answers are
+cut to 5 evidence line_ids, for the agent and the baselines alike.
+
+The easy generator always emits the root cause first. `gen --difficulty hard` adds unrelated
+warnings on the same resource, root lines logged after a symptom, and root lines that fall outside
+the window (see `datagen/hard.py`).
 
 ## Adding a data source
 
