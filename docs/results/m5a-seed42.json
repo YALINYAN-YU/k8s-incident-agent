@@ -1,0 +1,53 @@
+{
+ "rule": {
+  "n_fault": 16,
+  "n_noise": 4,
+  "fault_correct": 14,
+  "noise_correct": 4,
+  "component_correct": 14,
+  "root_line_found": 14,
+  "cited": 32,
+  "cited_in_incident": 32,
+  "unseen_ids": 0,
+  "errors": 0,
+  "tool_calls": 0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cost": 0.0,
+  "latency_s": 0.0
+ },
+ "earliest": {
+  "n_fault": 16,
+  "n_noise": 4,
+  "fault_correct": 13,
+  "noise_correct": 4,
+  "component_correct": 13,
+  "root_line_found": 15,
+  "cited": 20,
+  "cited_in_incident": 17,
+  "unseen_ids": 0,
+  "errors": 0,
+  "tool_calls": 0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cost": 0.0,
+  "latency_s": 0.0
+ },
+ "agent": {
+  "n_fault": 16,
+  "n_noise": 4,
+  "fault_correct": 16,
+  "noise_correct": 4,
+  "component_correct": 16,
+  "root_line_found": 16,
+  "cited": 144,
+  "cited_in_incident": 141,
+  "unseen_ids": 0,
+  "errors": 0,
+  "tool_calls": 47,
+  "input_tokens": 196275,
+  "output_tokens": 11581,
+  "cost": 0.025418,
+  "latency_s": 103.67358113299815
+ }
+}
