@@ -84,3 +84,17 @@ failure_reasons:
 # Any non-null extracted reason that matches no rule becomes this reason and category.
 unmapped_reason: unmapped
 unmapped_category: other
+
+# RCA agent labels: the only values the agent may answer with (root_cause may also be null).
+fault_types:
+  - {id: oom_kill, description: "a container was killed for exceeding its memory limit"}
+  - {id: insufficient_capacity, description: "pods cannot be placed: no nodes, quota or pool size left"}
+  - {id: mount_failure, description: "a volume could not be attached or mounted"}
+  - {id: workflow_timeout, description: "a workflow activity that drives provisioning or an upgrade timed out on its own"}
+  - {id: bad_config_rollout, description: "an invalid configuration was rolled out and rejected"}
+
+components:
+  - {id: autoscaler, description: "autoscaler controller: scaling, node provisioning, autoscaler config"}
+  - {id: job_template, description: "job pods and their containers, resources and volumes"}
+  - {id: temporal, description: "workflow engine and its activities"}
+  - {id: status_sync, description: "checker comparing desired and observed state"}

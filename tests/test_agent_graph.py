@@ -1,0 +1,130 @@
+"""The agent loop, driven by scripted replies. No API calls."""
+
+import json
+
+import pytest
+
+from incident_agent.agent.llm import AnthropicAgentClient, ScriptedLLM, ToolReply
+from incident_agent.agent.runner import run_agent, run_window
+from incident_agent.agent.schemas import report_model
+from incident_agent.agent.tools import tool_definitions
+from incident_agent.config import AgentConfig, GenConfig, WindowConfig
+from incident_agent.datagen.synthetic import SyntheticDataSource
+from incident_agent.extract.llm_client import CostMeter
+from incident_agent.ingest.load import load_records
+from incident_agent.ingest.windowing import build_windows
+from incident_agent.mapping.taxonomy import load_taxonomy
+
+TAX = load_taxonomy("config/taxonomy.yaml")
+PRICES = {"claude-haiku-5-5": {"input": 0.10, "output": 0.50}}
+
+
+@pytest.fixture(scope="module")
+def data():
+    records, _ = load_records(SyntheticDataSource(GenConfig()))
+    return records, build_windows(records, WindowConfig())
+
+
+def call(name="get_timeline", n=1, **args):
+    block = {"type": "tool_use", "id": f"t{n}", "name": name, "input": args}
+    return ToolReply([block], "tool_use", 100, 10)
+
+
+def say(text):
+    return ToolReply([{"type": "text", "text": text}], "end_turn", 100, 10)
+
+
+def report(evidence, cause=None):
+    return say(json.dumps({"root_cause": cause, "evidence": evidence, "confidence": "high",
+                           "rationale": "r"}))
+
+
+def run(data, replies, **cfg):
+    records, windows = data
+    llm = ScriptedLLM(replies)
+    out = run_window(llm, AgentConfig(**cfg), TAX, records, windows[0], CostMeter(PRICES))
+    return llm, out
+
+
+def last_results(llm):
+    return llm.requests[-1][-1]["content"]
+
+
+def test_tool_call_then_report(data):
+    first = data[1][0].records[0].rec_id
+    cause = {"fault_type": "oom_kill", "component": "job_template"}
+    _, out = run(data, [call(), report([first, "L999999"], cause)])
+    assert out.status == "ok" and out.report.root_cause.fault_type == "oom_kill"
+    assert out.tool_calls == 1 and out.unseen_evidence == ["L999999"]
+    assert out.input_tokens == 200 and out.cost > 0
+
+
+def test_null_root_cause_is_ok(data):
+    _, out = run(data, [report([])])
+    assert out.status == "ok" and out.report.root_cause is None
+
+
+def test_tool_error_reaches_model_and_loop_continues(data):
+    llm, out = run(data, [call("nope"), report([])])
+    assert last_results(llm)[0]["is_error"] is True and out.status == "ok"
+
+
+def test_tool_budget_is_enforced(data):
+    llm, out = run(data, [call(n=1), call(n=2), report([])], max_tool_calls=1)
+    assert out.tool_calls == 1 and out.status == "ok"
+    assert "tool_budget_exhausted" in last_results(llm)[0]["content"]
+
+
+def test_worst_normal_path_fits_the_default_recursion_limit(data):
+    replies = [call(n=i) for i in range(7)] + [say("not json"), report([])]
+    _, out = run(data, replies)
+    assert out.status == "ok" and out.tool_calls == 6
+
+
+def test_recursion_limit_gives_error_not_null(data):
+    _, out = run(data, [call(n=i) for i in range(20)], recursion_limit=6)
+    assert out.status == "error" and out.report is None and "recursion" in out.error
+
+
+def test_invalid_report_is_reasked_once(data):
+    llm, out = run(data, [say("not json"), report([])])
+    assert out.status == "ok" and "invalid" in llm.requests[-1][-1]["content"]
+    _, out = run(data, [say("not json"), say("still not")])
+    assert out.status == "error" and "invalid report" in out.error
+
+
+def test_cost_cap_covers_the_whole_run(data):
+    records, windows = data
+    reply_cost = (100 * 0.10 + 10 * 0.50) / 1e6
+    meter = CostMeter(PRICES, max_cost=reply_cost * 1.5)  # one window fits, two do not
+    llm = ScriptedLLM([report([]), report([])])
+    out = run_agent(llm, AgentConfig(), TAX, records, windows[:3], meter)
+    assert [r.status for r in out] == ["ok", "error", "error"]
+    assert all("cost cap" in r.error for r in out[1:])
+
+
+def test_anthropic_request_shape_without_network():
+    from anthropic.types import Message
+
+    client = AnthropicAgentClient("test-key", max_tokens=500, effort="low", max_retries=0,
+                                  schema_model=report_model(TAX))
+    sent = {}
+
+    def create(**kwargs):
+        sent.update(kwargs)
+        return Message.model_validate({
+            "id": "m", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
+            "content": [{"type": "thinking", "thinking": "", "signature": "sig"},
+                        {"type": "tool_use", "id": "t1", "name": "get_timeline", "input": {}}],
+            "stop_reason": "tool_use", "usage": {"input_tokens": 7, "output_tokens": 3},
+        })
+
+    client._client.messages.create = create
+    reply = client.complete(model="claude-haiku-5-5", system="s", messages=[],
+                            tools=tool_definitions())
+    # thinking blocks must be replayed exactly as received
+    assert reply.content[0] == {"type": "thinking", "thinking": "", "signature": "sig"}
+    assert (reply.input_tokens, reply.output_tokens) == (7, 3)
+    schema = json.dumps(sent["output_config"]["format"]["schema"])
+    assert "bad_config_rollout" in schema and "status_sync" in schema and "null" in schema
+    assert sent["output_config"]["effort"] == "low" and "temperature" not in sent

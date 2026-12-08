@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
+from incident_agent.agent.baseline import BASELINES
+from incident_agent.agent.estimate import estimate_run
+from incident_agent.agent.schemas import RunRecord, report_model
 from incident_agent.config import load_pricing, load_settings
 from incident_agent.datagen.synthetic import SyntheticDataSource
 from incident_agent.eval.extraction_eval import evaluate_extraction
+from incident_agent.eval.rca_eval import score, table, window_truth
 from incident_agent.eval.window_eval import evaluate_windows
 from incident_agent.extract.fake import FakeLLMClient
 from incident_agent.extract.llm_client import (
@@ -135,6 +140,84 @@ def _cmd_eval_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_agent_run(args: argparse.Namespace) -> int:
+    cfg = load_settings(args.config).agent
+    if args.model:
+        cfg = cfg.model_copy(update={"model": args.model})
+    if not args.windows.exists():
+        print(f"{args.windows} not found; run `incident-agent windows` first")
+        return 2
+    windows = [Window.model_validate_json(x) for x in args.windows.read_text().splitlines() if x]
+    if args.limit is not None:
+        windows = windows[: args.limit]
+    records, _ = load_records(JsonlDataSource(args.data))
+    tax, pricing = load_taxonomy(args.taxonomy), load_pricing()
+    est = estimate_run(records, windows, cfg, tax, pricing)
+    print(f"model={cfg.model}\n{est.summary(cfg.max_total_cost_usd)}")
+    if args.estimate:
+        return 0
+    if est.expected_usd > cfg.max_total_cost_usd:
+        print("expected cost exceeds the total cap; not starting")
+        return 2
+    key = load_api_key()
+    if not key:
+        print("ANTHROPIC_API_KEY not found in the environment or .env")
+        return 2
+    # imported here so the other commands do not need langgraph
+    from incident_agent.agent.llm import AnthropicAgentClient
+    from incident_agent.agent.runner import run_agent
+
+    client = AnthropicAgentClient(
+        key, max_tokens=cfg.max_tokens, effort=cfg.effort, max_retries=cfg.api_max_retries,
+        schema_model=report_model(tax),
+    )
+    meter = CostMeter(pricing, max_cost=cfg.max_total_cost_usd)
+    runs = run_agent(client, cfg, tax, records, windows, meter)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text("".join(r.model_dump_json() + "\n" for r in runs))
+    for r in runs:
+        cause = r.report.root_cause if r.report else None
+        answer = f"ERROR {r.error}" if r.error else (cause.fault_type if cause else "null")
+        print(f"  {r.window_id}: {answer} ({r.tool_calls} tool calls, ${r.cost:.5f})")
+    print(f"wrote {args.out}")
+    print(meter.summary())
+    return 1 if any(r.status == "error" for r in runs) else 0
+
+
+def _cmd_eval_rca(args: argparse.Namespace) -> int:
+    truth = JsonlDataSource(args.data).ground_truth()
+    if truth is None:
+        print(f"no ground_truth.json in {args.data}")
+        return 2
+    for path in (args.windows, args.extracted):
+        if not path.exists():
+            print(f"{path} not found; run `windows` and `extract` first")
+            return 2
+    windows = [Window.model_validate_json(x) for x in args.windows.read_text().splitlines() if x]
+    tax = load_taxonomy(args.taxonomy)
+    mapped = {
+        line.line_id: tax.map_line(line)
+        for x in args.extracted.read_text().splitlines() if x
+        for line in WindowExtraction.model_validate_json(x).lines
+    }
+    per_window, excluded, missed = window_truth(windows, truth)
+    scores = {
+        name: score([fn(w, mapped) for w in windows], per_window)
+        for name, fn in BASELINES.items()
+    }
+    if args.runs.exists():
+        runs = [RunRecord.model_validate_json(x) for x in args.runs.read_text().splitlines() if x]
+        scores["agent"] = score(runs, per_window)
+    else:
+        print(f"{args.runs} not found: scoring the baselines only")
+    print(table(scores))
+    print(f"excluded windows: {excluded or 'none'}; incidents without a window: {missed or 'none'}")
+    print("note: the generator always emits the root cause first, which favours `earliest`")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps({k: v.model_dump() for k, v in scores.items()}, indent=1))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="incident-agent")
     parser.add_argument("--config", type=Path, default=None, help="settings YAML")
@@ -177,6 +260,26 @@ def main(argv: list[str] | None = None) -> int:
                     help="replace each line's namespace with the parser's (as `extract` now does)")
     ev.add_argument("--out", type=Path, default=Path("out/extraction_eval.json"))
     ev.set_defaults(func=_cmd_eval_extract)
+
+    agent = sub.add_parser("agent-run", help="diagnose each window with the RCA agent (paid)")
+    agent.add_argument("--data", type=Path, default=Path("data/synthetic"))
+    agent.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"))
+    agent.add_argument("--out", type=Path, default=Path("out/agent_runs.jsonl"))
+    agent.add_argument("--limit", type=int, help="only the first N windows")
+    agent.add_argument("--model", help="override agent.model")
+    agent.add_argument("--taxonomy", type=Path, default=None)
+    agent.add_argument("--estimate", action="store_true",
+                       help="print the cost estimate for the whole run and exit")
+    agent.set_defaults(func=_cmd_agent_run)
+
+    rca = sub.add_parser("eval-rca", help="score baselines (and agent runs) on root cause")
+    rca.add_argument("--data", type=Path, default=Path("data/synthetic"))
+    rca.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"))
+    rca.add_argument("--extracted", type=Path, default=Path("out/extracted.jsonl"))
+    rca.add_argument("--runs", type=Path, default=Path("out/agent_runs.jsonl"))
+    rca.add_argument("--taxonomy", type=Path, default=None)
+    rca.add_argument("--out", type=Path, default=Path("out/rca_eval.json"))
+    rca.set_defaults(func=_cmd_eval_rca)
 
     args = parser.parse_args(argv)
     return args.func(args)

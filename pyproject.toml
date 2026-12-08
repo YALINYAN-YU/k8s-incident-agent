@@ -9,6 +9,7 @@ description = "LLM pipeline that turns Kubernetes logs and events into structure
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=1.0",
+    "langgraph>=1.0,<2",
     "pydantic>=2.5",
     "pyyaml>=6",
 ]

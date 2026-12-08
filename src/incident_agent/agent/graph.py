@@ -1,0 +1,95 @@
+"""The agent loop as a LangGraph: an agent node and a tool node."""
+
+from __future__ import annotations
+
+import json
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
+
+from incident_agent.agent.llm import AgentLLM
+from incident_agent.agent.schemas import RCAReport
+from incident_agent.agent.tools import Toolbox, error_result, tool_definitions
+from incident_agent.extract.llm_client import CostMeter
+
+
+class State(TypedDict):
+    messages: list[dict]
+    tool_calls: int  # calls actually executed
+    repaired: bool  # the one re-ask for an invalid report has been used
+    report: RCAReport | None
+    error: str | None
+
+
+def initial_state(user: str) -> State:
+    return State(
+        messages=[{"role": "user", "content": user}],
+        tool_calls=0, repaired=False, report=None, error=None,
+    )
+
+
+def _tool_uses(message: dict) -> list[dict]:
+    if message["role"] != "assistant":
+        return []
+    return [b for b in message["content"] if b["type"] == "tool_use"]
+
+
+def build_graph(
+    *, llm: AgentLLM, model: str, system: str, toolbox: Toolbox, meter: CostMeter,
+    usage: dict, report_type: type[RCAReport], max_tool_calls: int,
+):
+    """`usage` is updated in place, so spend is known even when a run fails part way."""
+    tools = tool_definitions()
+
+    def agent(state: State) -> dict:
+        reply = llm.complete(model=model, system=system, messages=state["messages"], tools=tools)
+        usage["input_tokens"] += reply.input_tokens
+        usage["output_tokens"] += reply.output_tokens
+        usage["cost"] += meter.cost(model, reply.input_tokens, reply.output_tokens)
+        meter.add(model, reply)  # raises CostCapExceeded once the whole run is over the cap
+        if reply.stop_reason in ("refusal", "max_tokens"):
+            return {"error": f"model stopped with stop_reason={reply.stop_reason}"}
+        content = reply.content or [{"type": "text", "text": "(empty)"}]
+        messages = state["messages"] + [{"role": "assistant", "content": content}]
+        if _tool_uses(messages[-1]):
+            return {"messages": messages}
+        text = "".join(b.get("text", "") for b in content if b["type"] == "text")
+        try:
+            return {"messages": messages, "report": report_type.model_validate_json(text)}
+        except ValidationError as e:
+            if state["repaired"]:
+                return {"messages": messages, "error": f"invalid report: {str(e)[:300]}"}
+            ask = f"That report was invalid: {str(e)[:500]}\nReply with the corrected JSON."
+            return {"messages": messages + [{"role": "user", "content": ask}], "repaired": True}
+
+    def run_tools(state: State) -> dict:
+        done, results = state["tool_calls"], []
+        for call in _tool_uses(state["messages"][-1]):
+            if done >= max_tool_calls:
+                out = error_result(
+                    "tool_budget_exhausted",
+                    "No tool calls left. Reply with your report now, using what you have.",
+                )
+            else:
+                done += 1
+                out = toolbox.call(call["name"], call["input"])
+            results.append({
+                "type": "tool_result", "tool_use_id": call["id"],
+                "content": json.dumps(out), "is_error": not out["ok"],
+            })
+        messages = state["messages"] + [{"role": "user", "content": results}]
+        return {"messages": messages, "tool_calls": done}
+
+    def route(state: State) -> str:
+        if state["report"] is not None or state["error"] is not None:
+            return END
+        return "tools" if _tool_uses(state["messages"][-1]) else "agent"  # "agent": re-ask
+
+    g = StateGraph(State)
+    g.add_node("agent", agent)
+    g.add_node("tools", run_tools)
+    g.add_edge(START, "agent")
+    g.add_conditional_edges("agent", route, ["agent", "tools", END])
+    g.add_edge("tools", "agent")
+    return g.compile()
