@@ -35,7 +35,7 @@ agent:
   effort: low
   max_tokens: 4000
   max_tool_calls: 6          # per window; further calls are refused
-  recursion_limit: 16        # per window; hard backstop on graph steps
+  recursion_limit: 18        # per window; hard backstop on graph steps
   max_rows: 40               # rows per tool result
   api_max_retries: 4
   max_total_cost_usd: 0.50   # TOTAL cap for one whole agent-run (all windows), not per window

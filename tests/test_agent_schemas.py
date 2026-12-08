@@ -42,4 +42,4 @@ def test_agent_defaults_from_config():
     cfg = load_settings("config/settings.yaml").agent
     assert cfg.model == "claude-haiku-5-5"
     assert cfg.max_total_cost_usd == 0.50
-    assert cfg.recursion_limit >= 2 * cfg.max_tool_calls + 3
+    assert cfg.recursion_limit >= 2 * cfg.max_tool_calls + 5
