@@ -143,8 +143,8 @@ def _cmd_eval_extract(args: argparse.Namespace) -> int:
 
 def _cmd_agent_run(args: argparse.Namespace) -> int:
     cfg = load_settings(args.config).agent
-    if args.model:
-        cfg = cfg.model_copy(update={"model": args.model})
+    overrides = {"model": args.model, "max_total_cost_usd": args.max_cost}
+    cfg = cfg.model_copy(update={k: v for k, v in overrides.items() if v is not None})
     if not args.windows.exists():
         print(f"{args.windows} not found; run `incident-agent windows` first")
         return 2
@@ -206,16 +206,19 @@ def _cmd_eval_rca(args: argparse.Namespace) -> int:
         name: score([fn(w, mapped) for w in windows], per_window)
         for name, fn in BASELINES.items()
     }
-    if args.runs.exists():
-        runs = [RunRecord.model_validate_json(x) for x in args.runs.read_text().splitlines() if x]
-        scores["agent"] = score(runs, per_window)
-    else:
-        print(f"{args.runs} not found: scoring the baselines only")
-    print(table(scores))
+    repeats = {}
+    for n, path in enumerate(args.runs, start=1):
+        if not path.exists():
+            print(f"{path} not found: skipped")
+            continue
+        runs = [RunRecord.model_validate_json(x) for x in path.read_text().splitlines() if x]
+        name = f"agent-{n}" if len(args.runs) > 1 else "agent"
+        repeats[name] = score(runs, per_window)
+    print(table(scores, repeats))
     print(f"excluded windows: {excluded or 'none'}; incidents without a window: {missed or 'none'}")
-    print("note: the generator always emits the root cause first, which favours `earliest`")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({k: v.model_dump() for k, v in scores.items()}, indent=1))
+    out = {k: v.model_dump() for k, v in {**scores, **repeats}.items()}
+    args.out.write_text(json.dumps(out, indent=1))
     return 0
 
 
@@ -269,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     agent.add_argument("--out", type=Path, default=Path("out/agent_runs.jsonl"))
     agent.add_argument("--limit", type=int, help="only the first N windows")
     agent.add_argument("--model", help="override agent.model")
+    agent.add_argument("--max-cost", type=float,
+                       help="override agent.max_total_cost_usd (cap for this whole run)")
     agent.add_argument("--taxonomy", type=Path, default=None)
     agent.add_argument("--estimate", action="store_true",
                        help="print the cost estimate for the whole run and exit")
@@ -278,7 +283,8 @@ def main(argv: list[str] | None = None) -> int:
     rca.add_argument("--data", type=Path, default=Path("data/synthetic"))
     rca.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"))
     rca.add_argument("--extracted", type=Path, default=Path("out/extracted.jsonl"))
-    rca.add_argument("--runs", type=Path, default=Path("out/agent_runs.jsonl"))
+    rca.add_argument("--runs", type=Path, nargs="+", default=[Path("out/agent_runs.jsonl")],
+                     help="one or more agent run files (repeats get a mean and min-max)")
     rca.add_argument("--taxonomy", type=Path, default=None)
     rca.add_argument("--out", type=Path, default=Path("out/rca_eval.json"))
     rca.set_defaults(func=_cmd_eval_rca)

@@ -87,3 +87,35 @@ def test_baselines_obey_the_evidence_cap(data):
     run = rule_baseline(w, mapped)
     assert run.report.evidence == [r.rec_id for r in w.records[:5]]
     assert run.evidence_dropped == len(w.records) - 5
+
+
+def test_groups_distractors_and_lookups_are_scored():
+    source = SyntheticDataSource(GenConfig(num_incidents=40, difficulty="hard"))
+    records, _ = load_records(source)
+    truth, _, _ = window_truth(build_windows(records, WindowConfig()), source.ground_truth())
+    runs = []
+    for wid, t in truth.items():
+        cause = (RootCause(fault_type=t.fault_type, component=t.component)
+                 if t.fault_type and t.variant != "lookback" else None)
+        run = _run(wid, cause, sorted(t.distractor_ids))
+        run.tools_used = ["get_related_records"] if t.variant == "lookback" else []
+        runs.append(run)
+    s = score(runs, truth)
+    assert s.group_n == dict.fromkeys(["plain", "distractor", "symptom_first", "lookback"], 8)
+    assert s.group_correct["lookback"] == 0 and s.group_correct["plain"] == 8
+    assert s.group_lookup["lookback"] == 8 and s.windows_with_lookup == 8
+    assert s.distractor_cited >= 16
+
+
+def test_repeats_get_mean_and_range_and_capped_runs_are_excluded(data):
+    truth, _, _ = window_truth(*data)
+    good = score([_run(w, None) for w in truth], truth)
+    bad = score([], truth)
+    capped = score(
+        [RunRecord(window_id=w, status="error", error="cost cap: x") for w in truth], truth
+    )
+    assert capped.capped == 20
+    text = table({"rule": good}, {"agent-1": good, "agent-2": bad, "agent-3": capped})
+    noise = next(x for x in text.splitlines() if x.startswith("noise"))
+    assert noise.split()[-2:] == ["2", "0-4"]
+    assert "INCOMPLETE" in text and "agent-3" in text.splitlines()[-1]
