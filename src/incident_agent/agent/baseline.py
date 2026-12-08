@@ -8,7 +8,7 @@ earliest  the earliest WARN/ERROR line in the window is taken as the root cause,
 
 from __future__ import annotations
 
-from incident_agent.agent.schemas import RCAReport, RootCause, RunRecord
+from incident_agent.agent.schemas import RCAReport, RootCause, RunRecord, cap_evidence
 from incident_agent.mapping.taxonomy import MappedLine
 from incident_agent.schemas import Window
 
@@ -32,9 +32,11 @@ def classify(line: MappedLine) -> tuple[str, str] | None:
 
 
 def _record(window: Window, cause: RootCause | None, evidence: list[str]) -> RunRecord:
-    report = RCAReport(root_cause=cause, evidence=evidence, confidence="low",
-                       rationale="rule baseline")
-    return RunRecord(window_id=window.window_id, status="ok", report=report)
+    report, dropped = cap_evidence(RCAReport(
+        root_cause=cause, evidence=evidence, confidence="low", rationale="rule baseline",
+    ))
+    return RunRecord(window_id=window.window_id, status="ok", report=report,
+                     evidence_dropped=dropped)
 
 
 def rule_baseline(window: Window, mapped: dict[str, MappedLine]) -> RunRecord:

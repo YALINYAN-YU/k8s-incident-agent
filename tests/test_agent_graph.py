@@ -128,3 +128,12 @@ def test_anthropic_request_shape_without_network():
     schema = json.dumps(sent["output_config"]["format"]["schema"])
     assert "bad_config_rollout" in schema and "status_sync" in schema and "null" in schema
     assert sent["output_config"]["effort"] == "low" and "temperature" not in sent
+
+
+def test_evidence_is_capped_and_tools_are_recorded(data):
+    ids = [r.rec_id for r in data[1][0].records]
+    many = [ids[0]] * 2 + [f"L90000{i}" for i in range(6)]
+    llm, out = run(data, [call(), call("get_related_records", n=2, resource_id="x"), report(many)])
+    assert out.report.evidence == many[:5] and out.evidence_dropped == 3
+    assert out.unseen_evidence == many[2:5]  # judged on what was kept
+    assert out.tools_used == ["get_timeline", "get_related_records"] and out.status == "ok"

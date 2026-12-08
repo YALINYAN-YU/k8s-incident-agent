@@ -9,7 +9,7 @@ from langgraph.errors import GraphRecursionError
 from incident_agent.agent.graph import build_graph, initial_state
 from incident_agent.agent.llm import AgentLLM
 from incident_agent.agent.prompts import build_system, user_message
-from incident_agent.agent.schemas import RunRecord, report_model
+from incident_agent.agent.schemas import RunRecord, cap_evidence, report_model
 from incident_agent.agent.tools import Toolbox
 from incident_agent.config import AgentConfig
 from incident_agent.extract.llm_client import CostCapExceeded, CostMeter
@@ -41,7 +41,9 @@ def run_window(
         error = f"recursion limit {cfg.recursion_limit} reached"
     except Exception as e:  # one window failing must not stop the run
         error = f"{type(e).__name__}: {e}"[:300]
-    report = state["report"] if error is None else None
+    report, dropped = state["report"] if error is None else None, 0
+    if report is not None:
+        report, dropped = cap_evidence(report)
     return RunRecord(
         window_id=window.window_id,
         status="ok" if report is not None else "error",
@@ -49,6 +51,8 @@ def run_window(
         error=error if report is None else None,
         unseen_evidence=[x for x in report.evidence if x not in toolbox.seen] if report else [],
         tool_calls=state["tool_calls"],
+        tools_used=state["tools_used"],
+        evidence_dropped=dropped,
         latency_s=time.perf_counter() - started,
         **usage,
     )

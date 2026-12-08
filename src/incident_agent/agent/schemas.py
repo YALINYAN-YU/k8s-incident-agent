@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 from incident_agent.mapping.taxonomy import Taxonomy
 
 Confidence = Literal["low", "medium", "high"]
+MAX_EVIDENCE = 5  # line_ids per answer, for the agent and the baselines alike
 
 
 class RootCause(BaseModel):
@@ -37,10 +38,23 @@ class RunRecord(BaseModel):
     error: str | None = None
     unseen_evidence: list[str] = Field(default_factory=list)  # cited, but no tool returned it
     tool_calls: int = 0
+    tools_used: list[str] = Field(default_factory=list)  # names of executed calls, in order
+    evidence_dropped: int = 0  # line_ids beyond MAX_EVIDENCE
     input_tokens: int = 0
     output_tokens: int = 0
     cost: float = 0.0
     latency_s: float = 0.0
+
+
+def cap_evidence(report: RCAReport) -> tuple[RCAReport, int]:
+    """Keep the first MAX_EVIDENCE ids; also return how many were dropped.
+
+    Cutting rather than rejecting: a long list must not turn a correct diagnosis into an error.
+    """
+    extra = max(len(report.evidence) - MAX_EVIDENCE, 0)
+    if extra:
+        report = report.model_copy(update={"evidence": report.evidence[:MAX_EVIDENCE]})
+    return report, extra
 
 
 def report_model(tax: Taxonomy) -> type[RCAReport]:

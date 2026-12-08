@@ -78,3 +78,12 @@ def test_baselines_report_taxonomy_components(data):
         for fn in BASELINES.values():
             cause = fn(w, mapped).report.root_cause
             assert cause is None or cause.component != "k8s"
+
+
+def test_baselines_obey_the_evidence_cap(data):
+    windows, _ = data
+    w = max(windows, key=lambda w: len(w.records))
+    mapped = {r.rec_id: _mapped(r.rec_id, "oom_killed") for r in w.records}
+    run = rule_baseline(w, mapped)
+    assert run.report.evidence == [r.rec_id for r in w.records[:5]]
+    assert run.evidence_dropped == len(w.records) - 5

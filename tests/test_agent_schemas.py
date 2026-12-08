@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from incident_agent.agent.prompts import PROMPT_VERSION, build_system
 from incident_agent.agent.schemas import report_model
 from incident_agent.config import load_settings
 from incident_agent.datagen.faults import FAULTS
@@ -43,3 +44,7 @@ def test_agent_defaults_from_config():
     assert cfg.model == "claude-haiku-5-5"
     assert cfg.max_total_cost_usd == 0.50
     assert cfg.recursion_limit >= 2 * cfg.max_tool_calls + 5
+
+
+def test_prompt_states_the_evidence_cap():
+    assert PROMPT_VERSION == "rca-v2" and "at most 5" in build_system(TAX)
