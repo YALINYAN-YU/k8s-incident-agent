@@ -60,3 +60,25 @@ K8S_BACKGROUND: tuple[tuple[str, str], ...] = (
     ("Created", "Created container main"),
     ("Started", "Started container main"),
 )
+
+# Hard variant only: warnings on an incident's own resource that have nothing to do with it.
+# source -> ((template, fault it could be mistaken for or None), ...). Never used on an
+# incident of that same fault. The plausible ones say they are within limits or recovered.
+DISTRACTORS: dict[str, tuple[tuple[str, str | None], ...]] = {
+    "job_template": (
+        ("image tag for pod {pod} is not pinned to a digest", None),
+        ("pod {pod} is missing a recommended label, using the default", None),
+        ("memory use of pod {pod} reached 82% of limit, back to 45% after GC", "oom_kill"),
+        ("volume stats scrape for pod {pod} was slow, succeeded on retry", "mount_failure"),
+    ),
+    "autoscaler": (
+        ("deprecated annotation on autoscaler spec, ignoring", None),
+        ("node utilisation briefly above target, within tolerance", "insufficient_capacity"),
+        ("unknown optional config field ignored, previous value kept", "bad_config_rollout"),
+    ),
+    "temporal": (
+        ("worker SDK version is older than recommended", None),
+        ("sticky workflow cache evicted, replaying history", None),
+        ("one activity heartbeat arrived late, still within its timeout", "workflow_timeout"),
+    ),
+}

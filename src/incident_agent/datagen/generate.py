@@ -125,6 +125,10 @@ class _Rec:
     raw: str = ""
     level: str | None = None
     resources: ResourceIds = field(default_factory=ResourceIds)
+    template: str = ""  # with `values` and `ts_fmt`, lets the hard variant re-render a line
+    values: dict = field(default_factory=dict)
+    ts_fmt: str = ""
+    step_level: str = ""  # level asked for; `level` is None when the line omits it
     # event fields
     namespace: str = ""
     involved_name: str = ""
@@ -135,6 +139,16 @@ class _Rec:
 
 def _resources(values: dict, present: set[str]) -> ResourceIds:
     return ResourceIds(**{_FIELD_OF[k]: values[k] for k in _DROPPABLE if k in present})
+
+
+def render_log(
+    source: str, ts: datetime, fmt: str, level: str, template: str, values: dict,
+    dropped: set[str],
+) -> tuple[str, str | None, ResourceIds]:
+    """Return (raw line, level as it appears or None, resource ids that appear)."""
+    vals = {**values, "ts": format_ts(ts, fmt), "level": level, "level_lc": level.lower()}
+    raw, present = render(_FRAMES[source].replace("{msg}", template), vals, dropped)
+    return raw, level if "level" in present else None, _resources(values, present)
 
 
 class _Generator:
@@ -155,14 +169,12 @@ class _Generator:
             dropped.add("level")
         primary, secondary = SOURCE_FORMATS[source]
         fmt = secondary if rng.random() < cfg.alt_timestamp_rate else primary
-        vals = {**values, "ts": format_ts(ts, fmt), "level": level, "level_lc": level.lower()}
-        frame = _FRAMES[source].replace("{msg}", template)
-        raw, present = render(frame, vals, dropped)
+        raw, shown, resources = render_log(source, ts, fmt, level, template, values, dropped)
         return _Rec(
             seq=next(self.seq), kind="log", ts=ts, incident_id=incident_id, role=role,
             event_type=event_type, failure_reason=reason, source=source, raw=raw,
-            level=level if "level" in present else None,
-            resources=_resources(values, present),
+            level=shown, resources=resources, template=template, values=values, ts_fmt=fmt,
+            step_level=level,
         )
 
     def _event(
@@ -269,11 +281,18 @@ class _Generator:
             t = max(r.ts for r in inc)
         recs += self._background(begin, t + timedelta(minutes=10))
 
+        hard = None
+        if cfg.difficulty == "hard":
+            from incident_agent.datagen.hard import make_hard  # imports from this module
+
+            hard = make_hard(recs, ctxs, specs, cfg.seed, self.seq)
+            recs = hard.records
+
         recs.sort(key=lambda r: (r.ts, r.seq))
-        return self._finalize(recs, ctxs, specs)
+        return self._finalize(recs, ctxs, specs, hard)
 
     def _finalize(
-        self, recs: list[_Rec], ctxs: dict[str, dict], specs: dict[str, FaultSpec]
+        self, recs: list[_Rec], ctxs: dict[str, dict], specs: dict[str, FaultSpec], hard=None
     ) -> GeneratedData:
         logs: list[LogRecord] = []
         events: list[K8sEvent] = []
@@ -315,6 +334,8 @@ class _Generator:
                 ),
                 evidence_ids=[ids[r.seq] for r in mine if r.role == "root"],
                 symptom_ids=[ids[r.seq] for r in mine if r.role != "root"],
+                variant=hard.variants[iid] if hard else None,
+                distractor_ids=[ids[s] for s in hard.distractors.get(iid, [])] if hard else [],
             ))
 
         manifest = {

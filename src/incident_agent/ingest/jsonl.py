@@ -44,6 +44,14 @@ def _read_jsonl(path: Path, model: type[M]) -> Iterator[M]:
                 yield model.model_validate_json(line)
 
 
+def _truth_row(incident: IncidentTruth) -> dict:
+    row = incident.model_dump(mode="json")
+    for key in ("variant", "distractor_ids"):  # set only by the hard variant
+        if not row[key]:
+            del row[key]
+    return row
+
+
 def write_dataset(source: DataSource, out_dir: Path | str) -> dict[str, int]:
     """Materialize any DataSource to disk. Returns record counts."""
     out = Path(out_dir)
@@ -57,7 +65,7 @@ def write_dataset(source: DataSource, out_dir: Path | str) -> dict[str, int]:
         counts["labels"] = _write_jsonl(out / "labels.jsonl", truth.labels)
         counts["incidents"] = len(truth.incidents)
         (out / "ground_truth.json").write_text(
-            json.dumps([i.model_dump(mode="json") for i in truth.incidents], indent=2)
+            json.dumps([_truth_row(i) for i in truth.incidents], indent=2)
         )
     (out / "manifest.json").write_text(json.dumps(source.manifest(), indent=2, default=str))
     return counts

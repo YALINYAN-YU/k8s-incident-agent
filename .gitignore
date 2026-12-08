@@ -13,5 +13,5 @@ __pycache__/
 # pipeline artifacts
 .cache/
 out/
-data/synthetic/
+data/synthetic*/
 .DS_Store

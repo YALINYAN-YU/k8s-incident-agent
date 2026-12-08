@@ -4,6 +4,7 @@ datagen:
   num_fault_types: 5         # how many fault types from the catalog to use (max 5 for now)
   noise_incident_fraction: 0.2   # share of incidents that are benign/self-resolving
   seed: 42
+  difficulty: easy           # easy | hard (see datagen/hard.py)
   start: "2025-03-01T08:00:00Z"
   min_gap_minutes: 30        # quiet time between incidents (keeps windows separable)
   max_gap_minutes: 75

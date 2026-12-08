@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -16,6 +17,7 @@ class GenConfig(BaseModel):
     num_fault_types: int = Field(5, ge=1)
     noise_incident_fraction: float = Field(0.2, ge=0, le=1)
     seed: int = 42
+    difficulty: Literal["easy", "hard"] = "easy"
     start: datetime = datetime(2025, 3, 1, 8, 0, tzinfo=UTC)
     min_gap_minutes: float = Field(30, gt=0)
     max_gap_minutes: float = Field(75, gt=0)

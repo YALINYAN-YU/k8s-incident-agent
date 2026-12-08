@@ -36,6 +36,7 @@ def _cmd_gen(args: argparse.Namespace) -> int:
         "num_incidents": args.incidents,
         "num_fault_types": args.fault_types,
         "seed": args.seed,
+        "difficulty": args.difficulty,
     }
     cfg = cfg.model_copy(update={k: v for k, v in overrides.items() if v is not None})
     counts = write_dataset(SyntheticDataSource(cfg), args.out)
@@ -228,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--incidents", type=int, help="override datagen.num_incidents")
     gen.add_argument("--fault-types", type=int, help="override datagen.num_fault_types")
     gen.add_argument("--seed", type=int, help="override datagen.seed")
+    gen.add_argument("--difficulty", choices=["easy", "hard"], help="override datagen.difficulty")
     gen.set_defaults(func=_cmd_gen)
 
     win = sub.add_parser("windows", help="group a dataset into incident windows")

@@ -72,6 +72,8 @@ class IncidentTruth(BaseModel):
     resources: ResourceIds  # the incident's full identity (some lines omit parts of it)
     evidence_ids: list[str] = Field(default_factory=list)  # root-cause line/event ids
     symptom_ids: list[str] = Field(default_factory=list)  # downstream (or benign) line/event ids
+    variant: str | None = None  # hard dataset only: how this incident was made harder
+    distractor_ids: list[str] = Field(default_factory=list)  # unrelated warnings on its resources
 
 
 class GroundTruth(BaseModel):
