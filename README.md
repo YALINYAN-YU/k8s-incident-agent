@@ -6,9 +6,7 @@ reports (root cause, impact, evidence, next steps), with evaluation against grou
 > **All sample data in this repo is synthetic.** It is produced by `incident_agent.datagen`
 > from a seeded generator. No real company logs or cluster data are used.
 
-**Status:** milestone 4 of 8 (data source interface, synthetic generator, ingestion and windowing, LLM extraction, taxonomy mapping and extraction eval). RCA agent, baseline comparison, Grafana dashboards and concurrency benchmark are not built yet.
-
-The extraction, RCA, evaluation and Grafana stages are not built yet.
+**Status:** milestone 5 of 8 (data source interface, synthetic generator, ingestion and windowing, LLM extraction, taxonomy mapping, extraction eval, and a first RCA agent with two rule baselines). The agent has been tested offline only, with a scripted model; it has no live results yet. Grafana dashboards and the concurrency benchmark are not built.
 
 ## Quick start
 
@@ -60,6 +58,29 @@ incidents that fall short are mostly noise-only ones), 1% fragmented, no windows
 About 70% of noise-only incidents are windowed: those that lose most ids to missing fields are
 too weakly linked to clear the threshold.
 
+## Root-cause agent
+
+A LangGraph loop (agent node and tool node) reads one window and returns `root_cause`
+(`fault_type` and `component` from `config/taxonomy.yaml`, or `null` when there is no real
+fault) with the `line_id`s that show it. Its two tools, `get_timeline` and
+`get_related_records`, return only `line_id`, `timestamp` and `text`.
+
+```bash
+python -m incident_agent agent-run --estimate   # cost estimate, no API calls
+python -m incident_agent agent-run              # paid; needs ANTHROPIC_API_KEY
+python -m incident_agent eval-rca               # baselines, plus agent runs if present
+```
+
+`eval-rca` needs `windows` and `extract` to have been run. Model and limits are under `agent:`
+in `config/settings.yaml`. `max_total_cost_usd` caps one whole run, all windows together; it is
+checked after each call, so spend can pass it by one call.
+
+Two baselines work from the extraction output: `rule` takes the highest-priority fault signal
+anywhere in the window; `earliest` takes the first WARN/ERROR line as the root cause. The
+generator always emits the root cause first, so `earliest` does well for a reason that will not
+hold on real logs, and "root line cited" is flattered for the same reason. Read agent scores
+against both.
+
 ## Adding a data source
 
 The pipeline only depends on `incident_agent.ingest.source.DataSource` (`logs()`, `events()`,
@@ -74,7 +95,10 @@ config/settings.yaml          scale and generator knobs
 src/incident_agent/
   schemas.py                  pydantic models shared by all stages
   config.py                   settings loading
-  cli.py                      `incident-agent gen`
+  cli.py                      command line
+  extract/                    LLM field extraction
+  mapping/                    taxonomy mapping
+  agent/                      RCA agent: tools, prompt, graph, runner, baselines, estimate
   ingest/source.py            DataSource interface
   ingest/jsonl.py             dataset writer + JsonlDataSource
   ingest/timestamps.py        tolerant multi-format timestamp parser
@@ -82,6 +106,8 @@ src/incident_agent/
   ingest/load.py              DataSource -> time-ordered Records
   ingest/windowing.py         incident windows
   eval/window_eval.py         windows vs ground truth
+  eval/extraction_eval.py     extraction vs labels
+  eval/rca_eval.py            root cause vs ground truth
   datagen/                    fault catalog, noise, timestamp formats, generator
 tests/                        offline unit tests
 ```

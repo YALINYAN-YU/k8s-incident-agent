@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 
 from incident_agent.agent.baseline import BASELINES
-from incident_agent.agent.schemas import RunRecord
+from incident_agent.agent.estimate import estimate_run
+from incident_agent.agent.schemas import RunRecord, report_model
 from incident_agent.config import load_pricing, load_settings
 from incident_agent.datagen.synthetic import SyntheticDataSource
 from incident_agent.eval.extraction_eval import evaluate_extraction
@@ -139,6 +140,50 @@ def _cmd_eval_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_agent_run(args: argparse.Namespace) -> int:
+    cfg = load_settings(args.config).agent
+    if args.model:
+        cfg = cfg.model_copy(update={"model": args.model})
+    if not args.windows.exists():
+        print(f"{args.windows} not found; run `incident-agent windows` first")
+        return 2
+    windows = [Window.model_validate_json(x) for x in args.windows.read_text().splitlines() if x]
+    if args.limit is not None:
+        windows = windows[: args.limit]
+    records, _ = load_records(JsonlDataSource(args.data))
+    tax, pricing = load_taxonomy(args.taxonomy), load_pricing()
+    est = estimate_run(records, windows, cfg, tax, pricing)
+    print(f"model={cfg.model}\n{est.summary(cfg.max_total_cost_usd)}")
+    if args.estimate:
+        return 0
+    if est.expected_usd > cfg.max_total_cost_usd:
+        print("expected cost exceeds the total cap; not starting")
+        return 2
+    key = load_api_key()
+    if not key:
+        print("ANTHROPIC_API_KEY not found in the environment or .env")
+        return 2
+    # imported here so the other commands do not need langgraph
+    from incident_agent.agent.llm import AnthropicAgentClient
+    from incident_agent.agent.runner import run_agent
+
+    client = AnthropicAgentClient(
+        key, max_tokens=cfg.max_tokens, effort=cfg.effort, max_retries=cfg.api_max_retries,
+        schema_model=report_model(tax),
+    )
+    meter = CostMeter(pricing, max_cost=cfg.max_total_cost_usd)
+    runs = run_agent(client, cfg, tax, records, windows, meter)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text("".join(r.model_dump_json() + "\n" for r in runs))
+    for r in runs:
+        cause = r.report.root_cause if r.report else None
+        answer = f"ERROR {r.error}" if r.error else (cause.fault_type if cause else "null")
+        print(f"  {r.window_id}: {answer} ({r.tool_calls} tool calls, ${r.cost:.5f})")
+    print(f"wrote {args.out}")
+    print(meter.summary())
+    return 1 if any(r.status == "error" for r in runs) else 0
+
+
 def _cmd_eval_rca(args: argparse.Namespace) -> int:
     truth = JsonlDataSource(args.data).ground_truth()
     if truth is None:
@@ -215,6 +260,17 @@ def main(argv: list[str] | None = None) -> int:
                     help="replace each line's namespace with the parser's (as `extract` now does)")
     ev.add_argument("--out", type=Path, default=Path("out/extraction_eval.json"))
     ev.set_defaults(func=_cmd_eval_extract)
+
+    agent = sub.add_parser("agent-run", help="diagnose each window with the RCA agent (paid)")
+    agent.add_argument("--data", type=Path, default=Path("data/synthetic"))
+    agent.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"))
+    agent.add_argument("--out", type=Path, default=Path("out/agent_runs.jsonl"))
+    agent.add_argument("--limit", type=int, help="only the first N windows")
+    agent.add_argument("--model", help="override agent.model")
+    agent.add_argument("--taxonomy", type=Path, default=None)
+    agent.add_argument("--estimate", action="store_true",
+                       help="print the cost estimate for the whole run and exit")
+    agent.set_defaults(func=_cmd_agent_run)
 
     rca = sub.add_parser("eval-rca", help="score baselines (and agent runs) on root cause")
     rca.add_argument("--data", type=Path, default=Path("data/synthetic"))
