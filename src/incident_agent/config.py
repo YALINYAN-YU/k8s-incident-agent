@@ -47,10 +47,23 @@ class ExtractConfig(BaseModel):
     cache_dir: Path = Path(".cache/extract")
 
 
+class AgentConfig(BaseModel):
+    model: str = "claude-haiku-5-5"
+    effort: str = "low"
+    max_tokens: int = Field(4000, ge=256)
+    max_tool_calls: int = Field(6, ge=0)  # per window
+    recursion_limit: int = Field(16, ge=2)  # LangGraph super-steps per window
+    max_rows: int = Field(40, ge=1)  # rows per tool result
+    api_max_retries: int = Field(4, ge=0)
+    # Cap on the TOTAL spend of one `agent-run` (all windows together), not per window.
+    max_total_cost_usd: float = Field(0.50, gt=0)
+
+
 class Settings(BaseModel):
     datagen: GenConfig = Field(default_factory=GenConfig)
     windowing: WindowConfig = Field(default_factory=WindowConfig)
     extract: ExtractConfig = Field(default_factory=ExtractConfig)
+    agent: AgentConfig = Field(default_factory=AgentConfig)
 
 
 def load_pricing(path: Path | str = "config/pricing.yaml") -> dict[str, dict[str, float]]:

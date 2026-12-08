@@ -42,6 +42,11 @@ class ReasonRule(BaseModel):
     description: str = ""
 
 
+class Label(BaseModel):
+    id: str
+    description: str = ""
+
+
 class Taxonomy(BaseModel):
     default_event_type: str = "noise"
     noise_description: str = ""
@@ -50,6 +55,8 @@ class Taxonomy(BaseModel):
     failure_reasons: list[ReasonRule]
     unmapped_reason: str = "unmapped"
     unmapped_category: str = "other"
+    fault_types: list[Label] = Field(default_factory=list)  # RCA agent answers
+    components: list[Label] = Field(default_factory=list)
 
     @property
     def categories(self) -> dict[str, str]:
