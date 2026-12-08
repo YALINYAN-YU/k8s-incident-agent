@@ -6,7 +6,7 @@ reports (root cause, impact, evidence, next steps), with evaluation against grou
 > **All sample data in this repo is synthetic.** It is produced by `incident_agent.datagen`
 > from a seeded generator. No real company logs or cluster data are used.
 
-**Status:** milestone 5 of 8 (data source interface, synthetic generator, ingestion and windowing, LLM extraction, taxonomy mapping, extraction eval, and a first RCA agent with two rule baselines). The agent has been tested offline only, with a scripted model; it has no live results yet. Grafana dashboards and the concurrency benchmark are not built.
+**Status:** milestone 5 of 8 (data source interface, synthetic generator, ingestion and windowing, LLM extraction, taxonomy mapping, extraction eval, and a first RCA agent with two rule baselines). In one live run on the 20 seed-42 windows (`claude-haiku-5-5`, prompt `rca-v1`) the agent got 16/16 fault types and 4/4 noise windows, against 14/16 for the rule baseline and 13/16 for the earliest-line baseline. This is easy synthetic data with no held-out test, so it says little about real logs. Grafana dashboards and the concurrency benchmark are not built.
 
 ## Quick start
 
