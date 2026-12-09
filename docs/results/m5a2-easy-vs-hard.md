@@ -46,6 +46,7 @@ Agent values are the mean of 3 runs, with min-max where the runs differ.
   three `lookback` windows missed the root line in all three runs. In all three, only a namespace
   lookup reaches that line (pod, autoscaler and workflow ids do not). The likely cause is that the
   agent does not search by namespace, but tool arguments are not recorded, so this is unconfirmed.
+  See [the M5a.3 diagnosis](m5a3-diagnosis.md).
 - **Some correct answers lack proof:** `lookback` has 7 correct fault types but 5 cited root lines.
 - The evidence cap was never exceeded, and no agent run cited a line it had not been shown.
 

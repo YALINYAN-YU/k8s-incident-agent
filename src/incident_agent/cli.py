@@ -10,6 +10,7 @@ from incident_agent.agent.schemas import RunRecord, report_model
 from incident_agent.config import load_pricing, load_settings
 from incident_agent.datagen.synthetic import SyntheticDataSource
 from incident_agent.eval.extraction_eval import evaluate_extraction
+from incident_agent.eval.lookback_eval import lookback_rows, summary
 from incident_agent.eval.rca_eval import score, table, window_truth
 from incident_agent.eval.window_eval import evaluate_windows
 from incident_agent.extract.fake import FakeLLMClient
@@ -228,6 +229,30 @@ def _cmd_eval_rca(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_eval_lookback(args: argparse.Namespace) -> int:
+    source = JsonlDataSource(args.data)
+    truth = source.ground_truth()
+    if truth is None:
+        print(f"no ground_truth.json in {args.data}")
+        return 2
+    missing = [p for p in (args.windows, *args.runs) if not p.exists()]
+    if missing:
+        print(f"not found: {', '.join(map(str, missing))}")
+        return 2
+    windows = [Window.model_validate_json(x) for x in args.windows.read_text().splitlines() if x]
+    records, _ = load_records(source)
+    per_window = window_truth(windows, truth)[0]
+    rows = []
+    for path in args.runs:
+        runs = [RunRecord.model_validate_json(x) for x in path.read_text().splitlines() if x]
+        found = lookback_rows(runs, windows, records, per_window)
+        for r in found:
+            print(f"  {path.name} {r.window_id}: root by {r.route}, {r.outcome}")
+        rows += found
+    print(summary(rows))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="incident-agent")
     parser.add_argument("--config", type=Path, default=None, help="settings YAML")
@@ -295,6 +320,12 @@ def main(argv: list[str] | None = None) -> int:
     rca.add_argument("--taxonomy", type=Path, default=None)
     rca.add_argument("--out", type=Path, default=Path("out/rca_eval.json"))
     rca.set_defaults(func=_cmd_eval_rca)
+
+    look = sub.add_parser("eval-lookback", help="why were roots outside the window missed?")
+    look.add_argument("--data", type=Path, required=True, help="a hard dataset")
+    look.add_argument("--windows", type=Path, required=True)
+    look.add_argument("--runs", type=Path, nargs="+", required=True)
+    look.set_defaults(func=_cmd_eval_lookback)
 
     args = parser.parse_args(argv)
     return args.func(args)
