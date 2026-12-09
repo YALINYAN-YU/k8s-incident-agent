@@ -6,7 +6,7 @@ import pytest
 
 from incident_agent.agent.llm import AnthropicAgentClient, ScriptedLLM, ToolReply
 from incident_agent.agent.runner import run_agent, run_window
-from incident_agent.agent.schemas import report_model
+from incident_agent.agent.schemas import RunRecord, report_model
 from incident_agent.agent.tools import tool_definitions
 from incident_agent.config import AgentConfig, GenConfig, WindowConfig
 from incident_agent.datagen.synthetic import SyntheticDataSource
@@ -137,3 +137,24 @@ def test_evidence_is_capped_and_tools_are_recorded(data):
     assert out.report.evidence == many[:5] and out.evidence_dropped == 3
     assert out.unseen_evidence == many[2:5]  # judged on what was kept
     assert out.tools_used == ["get_timeline", "get_related_records"] and out.status == "ok"
+
+
+def test_calls_record_arguments_and_returned_lines(data):
+    namespace = data[1][0].keys["namespace"][0]
+    replies = [
+        call("get_related_records", n=1, resource_id=namespace, minutes_before=20),
+        call("get_related_records", n=2, resource_id=""),
+        call(n=3),  # over budget: refused, so not recorded
+        report([]),
+    ]
+    _, out = run(data, replies, max_tool_calls=2)
+    first, bad = out.calls
+    assert first.args == {"resource_id": namespace, "minutes_before": 20} and first.ok
+    assert first.line_ids and not bad.ok and bad.line_ids == []
+    assert out.tools_used == [c.name for c in out.calls]
+    assert out.prompt_version == "rca-v2"
+
+
+def test_old_run_records_still_load():
+    old = RunRecord.model_validate_json('{"window_id": "W-001", "status": "error"}')
+    assert old.calls == [] and old.prompt_version == ""

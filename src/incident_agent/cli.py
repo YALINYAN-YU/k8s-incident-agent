@@ -149,6 +149,12 @@ def _cmd_agent_run(args: argparse.Namespace) -> int:
         print(f"{args.windows} not found; run `incident-agent windows` first")
         return 2
     windows = [Window.model_validate_json(x) for x in args.windows.read_text().splitlines() if x]
+    if args.window_ids:
+        unknown = sorted(set(args.window_ids) - {w.window_id for w in windows})
+        if unknown:
+            print(f"no such window in {args.windows}: {', '.join(unknown)}")
+            return 2
+        windows = [w for w in windows if w.window_id in args.window_ids]
     if args.limit is not None:
         windows = windows[: args.limit]
     records, _ = load_records(JsonlDataSource(args.data))
@@ -271,6 +277,7 @@ def main(argv: list[str] | None = None) -> int:
     agent.add_argument("--windows", type=Path, default=Path("out/windows.jsonl"))
     agent.add_argument("--out", type=Path, default=Path("out/agent_runs.jsonl"))
     agent.add_argument("--limit", type=int, help="only the first N windows")
+    agent.add_argument("--window-ids", nargs="+", help="run only these windows")
     agent.add_argument("--model", help="override agent.model")
     agent.add_argument("--max-cost", type=float,
                        help="override agent.max_total_cost_usd (cap for this whole run)")

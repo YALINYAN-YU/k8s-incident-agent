@@ -18,6 +18,7 @@ class State(TypedDict):
     messages: list[dict]
     tool_calls: int  # calls actually executed
     tools_used: list[str]
+    calls: list[dict]  # ToolCall fields, one per executed call
     repaired: bool  # the one re-ask for an invalid report has been used
     report: RCAReport | None
     error: str | None
@@ -26,7 +27,7 @@ class State(TypedDict):
 def initial_state(user: str) -> State:
     return State(
         messages=[{"role": "user", "content": user}],
-        tool_calls=0, tools_used=[], repaired=False, report=None, error=None,
+        tool_calls=0, tools_used=[], calls=[], repaired=False, report=None, error=None,
     )
 
 
@@ -66,6 +67,7 @@ def build_graph(
 
     def run_tools(state: State) -> dict:
         done, used, results = state["tool_calls"], list(state["tools_used"]), []
+        calls = list(state["calls"])
         for call in _tool_uses(state["messages"][-1]):
             if done >= max_tool_calls:
                 out = error_result(
@@ -76,12 +78,16 @@ def build_graph(
                 done += 1
                 used.append(call["name"])
                 out = toolbox.call(call["name"], call["input"])
+                calls.append({
+                    "name": call["name"], "args": call["input"], "ok": out["ok"],
+                    "line_ids": [row["line_id"] for row in out.get("rows", [])],
+                })
             results.append({
                 "type": "tool_result", "tool_use_id": call["id"],
                 "content": json.dumps(out), "is_error": not out["ok"],
             })
         messages = state["messages"] + [{"role": "user", "content": results}]
-        return {"messages": messages, "tool_calls": done, "tools_used": used}
+        return {"messages": messages, "tool_calls": done, "tools_used": used, "calls": calls}
 
     def route(state: State) -> str:
         if state["report"] is not None or state["error"] is not None:

@@ -28,6 +28,15 @@ class RCAReport(BaseModel):
     rationale: str
 
 
+class ToolCall(BaseModel):
+    """One executed tool call: what was asked and which lines came back."""
+
+    name: str
+    args: dict
+    ok: bool
+    line_ids: list[str] = Field(default_factory=list)
+
+
 class RunRecord(BaseModel):
     """Result of one window. A failed run has status "error" and no report: it is not
     the same as a report whose root_cause is null."""
@@ -39,6 +48,8 @@ class RunRecord(BaseModel):
     unseen_evidence: list[str] = Field(default_factory=list)  # cited, but no tool returned it
     tool_calls: int = 0
     tools_used: list[str] = Field(default_factory=list)  # names of executed calls, in order
+    calls: list[ToolCall] = Field(default_factory=list)  # same calls, with arguments
+    prompt_version: str = ""
     evidence_dropped: int = 0  # line_ids beyond MAX_EVIDENCE
     input_tokens: int = 0
     output_tokens: int = 0

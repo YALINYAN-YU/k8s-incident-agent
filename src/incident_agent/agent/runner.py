@@ -8,7 +8,7 @@ from langgraph.errors import GraphRecursionError
 
 from incident_agent.agent.graph import build_graph, initial_state
 from incident_agent.agent.llm import AgentLLM
-from incident_agent.agent.prompts import build_system, user_message
+from incident_agent.agent.prompts import PROMPT_VERSION, build_system, user_message
 from incident_agent.agent.schemas import RunRecord, cap_evidence, report_model
 from incident_agent.agent.tools import Toolbox
 from incident_agent.config import AgentConfig
@@ -52,6 +52,8 @@ def run_window(
         unseen_evidence=[x for x in report.evidence if x not in toolbox.seen] if report else [],
         tool_calls=state["tool_calls"],
         tools_used=state["tools_used"],
+        calls=state["calls"],
+        prompt_version=PROMPT_VERSION,
         evidence_dropped=dropped,
         latency_s=time.perf_counter() - started,
         **usage,
@@ -69,7 +71,8 @@ def run_agent(
             out.append(run_window(llm, cfg, tax, records, window, meter))
         except CostCapExceeded as e:
             out += [
-                RunRecord(window_id=w.window_id, status="error", error=f"cost cap: {e}")
+                RunRecord(window_id=w.window_id, status="error", error=f"cost cap: {e}",
+                          prompt_version=PROMPT_VERSION)
                 for w in windows[i:]
             ]
             break
