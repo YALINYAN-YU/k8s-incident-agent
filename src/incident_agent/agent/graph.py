@@ -20,7 +20,7 @@ class State(TypedDict):
     tools_used: list[str]
     calls: list[dict]  # ToolCall fields, one per executed call
     repaired: bool  # the one re-ask for an invalid report has been used
-    report: RCAReport | None
+    report: dict | None  # model_dump(): a create_model class can't be rebuilt from a checkpoint
     error: str | None
 
 
@@ -39,7 +39,7 @@ def _tool_uses(message: dict) -> list[dict]:
 
 def build_graph(
     *, llm: AgentLLM, model: str, system: str, toolbox: Toolbox, meter: CostMeter,
-    usage: dict, report_type: type[RCAReport], max_tool_calls: int,
+    usage: dict, report_type: type[RCAReport], max_tool_calls: int, checkpointer=None,
 ):
     """`usage` is updated in place, so spend is known even when a run fails part way."""
     tools = tool_definitions()
@@ -60,7 +60,7 @@ def build_graph(
         blocks = state["messages"][-1]["content"]
         text = "".join(b.get("text", "") for b in blocks if b["type"] == "text")
         try:
-            return {"report": report_type.model_validate_json(text)}
+            return {"report": report_type.model_validate_json(text).model_dump()}
         except ValidationError as e:
             if state["repaired"]:
                 return {"error": f"invalid report: {str(e)[:300]}"}
@@ -109,4 +109,4 @@ def build_graph(
     g.add_conditional_edges("agent", route_after_agent, ["tools", "validate", END])
     g.add_edge("tools", "agent")
     g.add_conditional_edges("validate", route_after_validate, ["agent", END])
-    return g.compile()
+    return g.compile(checkpointer=checkpointer)

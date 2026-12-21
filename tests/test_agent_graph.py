@@ -1,8 +1,10 @@
 """The agent loop, driven by scripted replies. No API calls."""
 
 import json
+import warnings
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 
 from incident_agent.agent.graph import build_graph, initial_state
 from incident_agent.agent.llm import AnthropicAgentClient, ScriptedLLM, ToolReply
@@ -40,10 +42,11 @@ def report(evidence, cause=None):
                            "rationale": "r"}))
 
 
-def run(data, replies, **cfg):
+def run(data, replies, checkpointer=None, **cfg):
     records, windows = data
     llm = ScriptedLLM(replies)
-    out = run_window(llm, AgentConfig(**cfg), TAX, records, windows[0], CostMeter(PRICES))
+    out = run_window(llm, AgentConfig(**cfg), TAX, records, windows[0], CostMeter(PRICES),
+                     checkpointer=checkpointer)
     return llm, out
 
 
@@ -112,6 +115,39 @@ def test_invalid_report_reask_goes_through_validate(data):
     assert not any("report" in u or "repaired" in u for n, u in steps if n == "agent")
     assert steps[1][1]["repaired"] is True and "invalid" in steps[1][1]["messages"][-1]["content"]
     assert steps[3][1]["report"] is not None
+
+
+def scripted_graph(data, replies, saver):
+    records, windows = data
+    graph = build_graph(
+        llm=ScriptedLLM(replies), model="claude-haiku-5-5", system="s",
+        toolbox=Toolbox(records, windows[0], max_rows=40), meter=CostMeter(PRICES),
+        usage={"input_tokens": 0, "output_tokens": 0, "cost": 0.0},
+        report_type=report_model(TAX), max_tool_calls=6, checkpointer=saver,
+    )
+    return graph, {"configurable": {"thread_id": windows[0].window_id}}
+
+
+def test_final_state_is_readable_by_thread_id(data):
+    saver = InMemorySaver()
+    _, out = run(data, [call(), report([])], checkpointer=saver)
+    config = {"configurable": {"thread_id": data[1][0].window_id}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no "unregistered type" warning on load
+        values = saver.get_tuple(config).checkpoint["channel_values"]
+    assert values["report"] == out.report.model_dump() and values["tool_calls"] == 1
+
+
+def test_history_shows_agent_tools_agent_validate(data):
+    saver = InMemorySaver()
+    graph, config = scripted_graph(data, [call(), report([])], saver)
+    graph.invoke(initial_state("go"), config)
+    history = list(graph.get_state_history(config))
+    # one checkpoint per step; each one's `next` is the node that runs from it
+    steps = [h for h in reversed(history) if h.metadata["source"] == "loop"]
+    assert [h.next for h in steps] == [("agent",), ("tools",), ("agent",), ("validate",), ()]
+    final = graph.get_state(config)
+    assert final.values["report"] is not None and final.next == ()
 
 
 def test_cost_cap_covers_the_whole_run(data):

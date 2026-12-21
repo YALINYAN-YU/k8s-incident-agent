@@ -48,6 +48,19 @@ agent code was written.
 | Held-out check on seed 7, reported separately | Checks the pattern on a second set of incidents that no agent run had seen (generator tests had checked its structure) | Me |
 | Correct the M5a baseline numbers with a note, keeping the original table | The baselines had read an old free-form extraction, so they were too low and the agent's lead is unreliable | Claude |
 
+## M5b step 2: in-memory checkpointer
+
+| Decision | Why | Who |
+|---|---|---|
+| `run_window` uses `InMemorySaver`, `thread_id` = window_id; a caller may pass its own saver | Per-step state can be read after a run (`get_state`, `get_state_history`); SQLite comes later | Me |
+| `State.report` holds `model_dump()`, not the model; `run_window` rebuilds the model | `report_model()` classes come from `create_model` and can't be imported by name, so a checkpoint loaded them as a dict with a "will be blocked" warning | Me |
+
+Not in State, so **not restored if a run is resumed** (known, not fixed): the `usage` dict (tokens and
+cost restart at 0); `CostMeter` spend (the cap only sees spend after the resume); `Toolbox.seen`
+(`unseen_evidence` would flag lines the model already saw); the `started` timer (`latency_s`); and
+the closure args (`llm`, `toolbox`, `system`, `model`, `max_tool_calls`), which the caller must
+rebuild identically. Moving `usage` and `seen` into State is the likely fix.
+
 ## Deferred
 
 | Decision | Why | Who |

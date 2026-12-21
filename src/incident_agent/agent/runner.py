@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 
 from incident_agent.agent.graph import build_graph, initial_state
@@ -19,19 +20,24 @@ from incident_agent.schemas import Record, Window
 
 def run_window(
     llm: AgentLLM, cfg: AgentConfig, tax: Taxonomy, records: list[Record], window: Window,
-    meter: CostMeter,
+    meter: CostMeter, checkpointer=None,
 ) -> RunRecord:
     """Diagnose one window. Only CostCapExceeded propagates; other failures are recorded."""
     started = time.perf_counter()
     toolbox = Toolbox(records, window, max_rows=cfg.max_rows)
     usage = {"input_tokens": 0, "output_tokens": 0, "cost": 0.0}
+    report_type = report_model(tax)
     graph = build_graph(
         llm=llm, model=cfg.model, system=build_system(tax), toolbox=toolbox, meter=meter,
-        usage=usage, report_type=report_model(tax), max_tool_calls=cfg.max_tool_calls,
+        usage=usage, report_type=report_type, max_tool_calls=cfg.max_tool_calls,
+        checkpointer=checkpointer or InMemorySaver(),
     )
     state, error = initial_state(user_message(window)), None
     try:
-        config = {"recursion_limit": cfg.recursion_limit}
+        config = {
+            "recursion_limit": cfg.recursion_limit,
+            "configurable": {"thread_id": window.window_id},
+        }
         for values in graph.stream(state, config, stream_mode="values"):
             state = values  # keep the last state, even if a later step raises
         error = state["error"]
@@ -41,7 +47,9 @@ def run_window(
         error = f"recursion limit {cfg.recursion_limit} reached"
     except Exception as e:  # one window failing must not stop the run
         error = f"{type(e).__name__}: {e}"[:300]
-    report, dropped = state["report"] if error is None else None, 0
+    report, dropped = None, 0
+    if error is None and state["report"] is not None:
+        report = report_type.model_validate(state["report"])
     if report is not None:
         report, dropped = cap_evidence(report)
     return RunRecord(
