@@ -4,10 +4,11 @@ import json
 
 import pytest
 
+from incident_agent.agent.graph import build_graph, initial_state
 from incident_agent.agent.llm import AnthropicAgentClient, ScriptedLLM, ToolReply
 from incident_agent.agent.runner import run_agent, run_window
 from incident_agent.agent.schemas import RunRecord, report_model
-from incident_agent.agent.tools import tool_definitions
+from incident_agent.agent.tools import Toolbox, tool_definitions
 from incident_agent.config import AgentConfig, GenConfig, WindowConfig
 from incident_agent.datagen.synthetic import SyntheticDataSource
 from incident_agent.extract.llm_client import CostMeter
@@ -91,6 +92,26 @@ def test_invalid_report_is_reasked_once(data):
     assert out.status == "ok" and "invalid" in llm.requests[-1][-1]["content"]
     _, out = run(data, [say("not json"), say("still not")])
     assert out.status == "error" and "invalid report" in out.error
+
+
+def test_invalid_report_reask_goes_through_validate(data):
+    records, windows = data
+    llm = ScriptedLLM([say("not json"), report([])])
+    toolbox = Toolbox(records, windows[0], max_rows=40)
+    graph = build_graph(
+        llm=llm, model="claude-haiku-5-5", system="s", toolbox=toolbox, meter=CostMeter(PRICES),
+        usage={"input_tokens": 0, "output_tokens": 0, "cost": 0.0},
+        report_type=report_model(TAX), max_tool_calls=6,
+    )
+    steps = [
+        (node, update)
+        for chunk in graph.stream(initial_state("go"), stream_mode="updates")
+        for node, update in chunk.items()
+    ]
+    assert [n for n, _ in steps] == ["agent", "validate", "agent", "validate"]
+    assert not any("report" in u or "repaired" in u for n, u in steps if n == "agent")
+    assert steps[1][1]["repaired"] is True and "invalid" in steps[1][1]["messages"][-1]["content"]
+    assert steps[3][1]["report"] is not None
 
 
 def test_cost_cap_covers_the_whole_run(data):

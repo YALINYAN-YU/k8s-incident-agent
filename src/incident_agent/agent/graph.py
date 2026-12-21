@@ -1,4 +1,4 @@
-"""The agent loop as a LangGraph: an agent node and a tool node."""
+"""The agent loop as a LangGraph: agent, tools and validate nodes."""
 
 from __future__ import annotations
 
@@ -54,16 +54,19 @@ def build_graph(
             return {"error": f"model stopped with stop_reason={reply.stop_reason}"}
         content = reply.content or [{"type": "text", "text": "(empty)"}]
         messages = state["messages"] + [{"role": "assistant", "content": content}]
-        if _tool_uses(messages[-1]):
-            return {"messages": messages}
-        text = "".join(b.get("text", "") for b in content if b["type"] == "text")
+        return {"messages": messages}
+
+    def validate(state: State) -> dict:
+        blocks = state["messages"][-1]["content"]
+        text = "".join(b.get("text", "") for b in blocks if b["type"] == "text")
         try:
-            return {"messages": messages, "report": report_type.model_validate_json(text)}
+            return {"report": report_type.model_validate_json(text)}
         except ValidationError as e:
             if state["repaired"]:
-                return {"messages": messages, "error": f"invalid report: {str(e)[:300]}"}
+                return {"error": f"invalid report: {str(e)[:300]}"}
             ask = f"That report was invalid: {str(e)[:500]}\nReply with the corrected JSON."
-            return {"messages": messages + [{"role": "user", "content": ask}], "repaired": True}
+            messages = state["messages"] + [{"role": "user", "content": ask}]
+            return {"messages": messages, "repaired": True}
 
     def run_tools(state: State) -> dict:
         done, used, results = state["tool_calls"], list(state["tools_used"]), []
@@ -89,15 +92,21 @@ def build_graph(
         messages = state["messages"] + [{"role": "user", "content": results}]
         return {"messages": messages, "tool_calls": done, "tools_used": used, "calls": calls}
 
-    def route(state: State) -> str:
-        if state["report"] is not None or state["error"] is not None:
+    def route_after_agent(state: State) -> str:
+        if state["error"] is not None:
             return END
-        return "tools" if _tool_uses(state["messages"][-1]) else "agent"  # "agent": re-ask
+        return "tools" if _tool_uses(state["messages"][-1]) else "validate"
+
+    def route_after_validate(state: State) -> str:
+        done = state["report"] is not None or state["error"] is not None
+        return END if done else "agent"  # "agent": the re-ask
 
     g = StateGraph(State)
     g.add_node("agent", agent)
     g.add_node("tools", run_tools)
+    g.add_node("validate", validate)
     g.add_edge(START, "agent")
-    g.add_conditional_edges("agent", route, ["agent", "tools", END])
+    g.add_conditional_edges("agent", route_after_agent, ["tools", "validate", END])
     g.add_edge("tools", "agent")
+    g.add_conditional_edges("validate", route_after_validate, ["agent", END])
     return g.compile()

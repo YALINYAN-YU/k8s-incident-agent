@@ -54,7 +54,11 @@ class AgentConfig(BaseModel):
     effort: str = "low"
     max_tokens: int = Field(4000, ge=256)
     max_tool_calls: int = Field(6, ge=0)  # per window
-    recursion_limit: int = Field(18, ge=2)  # LangGraph super-steps per window
+    # LangGraph super-steps per window. Worst normal path: 7 tool replies (the 7th hits the budget)
+    # = 7 agent + 7 tools, then an invalid and a valid report = 2 agent + 2 validate: 18 steps,
+    # which needs a limit of 19 (measured: 18 fails). Before the validate node it was 16 steps.
+    # 20 keeps one step of slack.
+    recursion_limit: int = Field(20, ge=2)
     max_rows: int = Field(40, ge=1)  # rows per tool result
     api_max_retries: int = Field(4, ge=0)
     # Cap on the TOTAL spend of one `agent-run` (all windows together), not per window.
