@@ -125,6 +125,8 @@ def build_graph(
         done = state["report"] is not None or state["error"] is not None
         return END if done else "agent"
 
+    # 3 route to decide where to go in the next step
+
     g = StateGraph(State)
     g.add_node("agent", agent)
     g.add_node("tools", run_tools)
