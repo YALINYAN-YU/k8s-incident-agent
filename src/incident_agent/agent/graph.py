@@ -6,6 +6,7 @@ import json
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 from pydantic import ValidationError
 
 from incident_agent.agent.llm import AgentLLM
@@ -22,12 +23,14 @@ class State(TypedDict):
     repaired: bool  # the one re-ask for an invalid report has been used
     report: dict | None  # model_dump(): a create_model class can't be rebuilt from a checkpoint
     error: str | None
+    rejections: int  # reports a human has sent back
 
 
 def initial_state(user: str) -> State:
     return State(
         messages=[{"role": "user", "content": user}],
         tool_calls=0, tools_used=[], calls=[], repaired=False, report=None, error=None,
+        rejections=0,
     )
 
 
@@ -40,6 +43,7 @@ def _tool_uses(message: dict) -> list[dict]:
 def build_graph(
     *, llm: AgentLLM, model: str, system: str, toolbox: Toolbox, meter: CostMeter,
     usage: dict, report_type: type[RCAReport], max_tool_calls: int, checkpointer=None,
+    require_approval: bool = False, max_rejections: int = 2,
 ):
     """`usage` is updated in place, so spend is known even when a run fails part way."""
     tools = tool_definitions()
@@ -92,21 +96,45 @@ def build_graph(
         messages = state["messages"] + [{"role": "user", "content": results}]
         return {"messages": messages, "tool_calls": done, "tools_used": used, "calls": calls}
 
+    def review(state: State) -> dict:
+        answer = interrupt(state["report"])  # first line: the node re-runs from the top on resume
+        if answer["approved"]:
+            return {}
+        if state["rejections"] >= max_rejections:
+            return {"report": None, "error": f"report rejected {state['rejections'] + 1} times"}
+        ask = (f"A reviewer rejected that report: {answer.get('feedback', '')}\n"
+               "Reply with a corrected JSON report.")
+        return {
+            "report": None, "rejections": state["rejections"] + 1, "repaired": False,
+            "messages": state["messages"] + [{"role": "user", "content": ask}],
+        }
+
     def route_after_agent(state: State) -> str:
         if state["error"] is not None:
             return END
         return "tools" if _tool_uses(state["messages"][-1]) else "validate"
 
     def route_after_validate(state: State) -> str:
+        if state["error"] is not None:
+            return END
+        if state["report"] is not None:
+            return "review" if require_approval else END
+        return "agent"  # the re-ask
+
+    def route_after_review(state: State) -> str:
         done = state["report"] is not None or state["error"] is not None
-        return END if done else "agent"  # "agent": the re-ask
+        return END if done else "agent"
+
+    # 3 route to decide where to go in the next step
 
     g = StateGraph(State)
     g.add_node("agent", agent)
     g.add_node("tools", run_tools)
     g.add_node("validate", validate)
+    g.add_node("review", review)
     g.add_edge(START, "agent")
     g.add_conditional_edges("agent", route_after_agent, ["tools", "validate", END])
     g.add_edge("tools", "agent")
-    g.add_conditional_edges("validate", route_after_validate, ["agent", END])
+    g.add_conditional_edges("validate", route_after_validate, ["agent", "review", END])
+    g.add_conditional_edges("review", route_after_review, ["agent", END])
     return g.compile(checkpointer=checkpointer)

@@ -61,6 +61,18 @@ cost restart at 0); `CostMeter` spend (the cap only sees spend after the resume)
 the closure args (`llm`, `toolbox`, `system`, `model`, `max_tool_calls`), which the caller must
 rebuild identically. Moving `usage` and `seen` into State is the likely fix.
 
+## M5b step 3: human approval
+
+| Decision | Why | Who |
+|---|---|---|
+| Opt-in `require_approval` (default off); a `review` node after `validate` calls `interrupt(report)` | A person can check a diagnosis before it is final; off, the graph is unchanged | Me |
+| `review` does nothing before `interrupt()` | The node re-runs from its first line on resume, so anything earlier (spend, counters) would happen twice | Me |
+| At most 2 rejections (`max_rejections`); one more reject ends the window as an error | Each rejection costs a full agent turn, the tool budget is shared so a rewrite mostly re-reasons over lines already read, and an uncapped loop has no end. A report is never made final without an approve | Claude |
+| Reject clears the report, resets the bad-JSON re-ask, and sends the feedback as a user message | The new report is judged like a fresh one | Claude |
+| `agent-run --approve` asks in the terminal | Smallest way to try it; no new dependency | Me |
+
+Known: with approval on, `latency_s` includes the time a person took to answer.
+
 ## Deferred
 
 | Decision | Why | Who |

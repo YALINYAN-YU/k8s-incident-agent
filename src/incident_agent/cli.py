@@ -142,9 +142,17 @@ def _cmd_eval_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ask_approval(report: dict) -> dict:
+    print(json.dumps(report, indent=2))
+    if input("approve? [y/N] ").strip().lower() in ("y", "yes"):
+        return {"approved": True}
+    return {"approved": False, "feedback": input("feedback for the agent: ").strip()}
+
+
 def _cmd_agent_run(args: argparse.Namespace) -> int:
     cfg = load_settings(args.config).agent
-    overrides = {"model": args.model, "max_total_cost_usd": args.max_cost}
+    overrides = {"model": args.model, "max_total_cost_usd": args.max_cost,
+                 "require_approval": True if args.approve else None}
     cfg = cfg.model_copy(update={k: v for k, v in overrides.items() if v is not None})
     if not args.windows.exists():
         print(f"{args.windows} not found; run `incident-agent windows` first")
@@ -180,7 +188,8 @@ def _cmd_agent_run(args: argparse.Namespace) -> int:
         schema_model=report_model(tax),
     )
     meter = CostMeter(pricing, max_cost=cfg.max_total_cost_usd)
-    runs = run_agent(client, cfg, tax, records, windows, meter)
+    runs = run_agent(client, cfg, tax, records, windows, meter,
+                    approve=_ask_approval if cfg.require_approval else None)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("".join(r.model_dump_json() + "\n" for r in runs))
     for r in runs:
@@ -307,6 +316,8 @@ def main(argv: list[str] | None = None) -> int:
     agent.add_argument("--max-cost", type=float,
                        help="override agent.max_total_cost_usd (cap for this whole run)")
     agent.add_argument("--taxonomy", type=Path, default=None)
+    agent.add_argument("--approve", action="store_true",
+                       help="pause on each report; approve or reject it with feedback")
     agent.add_argument("--estimate", action="store_true",
                        help="print the cost estimate for the whole run and exit")
     agent.set_defaults(func=_cmd_agent_run)

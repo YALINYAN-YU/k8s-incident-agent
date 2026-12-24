@@ -60,6 +60,10 @@ class AgentConfig(BaseModel):
     # 20 keeps one step of slack.
     recursion_limit: int = Field(20, ge=2)
     max_rows: int = Field(40, ge=1)  # rows per tool result
+    require_approval: bool = False  # pause on a valid report until a human approves it
+    # Rejections a human may send back per window. Each costs a full agent turn, the tool budget is
+    # shared (a rewrite mostly re-reads), and a cap stops an endless loop. One more reject = error.
+    max_rejections: int = Field(2, ge=0)
     api_max_retries: int = Field(4, ge=0)
     # Cap on the TOTAL spend of one `agent-run` (all windows together), not per window.
     max_total_cost_usd: float = Field(0.50, gt=0)
